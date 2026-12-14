@@ -1,132 +1,151 @@
+[English](README.md) | [简体中文](README.zh-CN.md)
+
 # dsh-login-gateway-desktop
 
-DeepSeek Harness **桌面客户端（Electron）** 的登录门卫插件。
+Login-gateway plugin for the DeepSeek Harness **desktop client (Electron)**.
 
-dsh Desktop 的宿主进程（`dsh-desktop-host` 拉起）只监听回环地址，局域网里的其他电脑
-访问不到。本插件在外部再开一个入口（默认 `0.0.0.0:3082`），访问者先通过**用户名密码登录**，
-登录成功后再由门卫**全量反向代理**（HTTP + WebSocket）到桌面宿主。桌面宿主自己继续只监听回环。
+The dsh Desktop host process (launched by `dsh-desktop-host`) listens on the loopback address only,
+so other computers on the LAN cannot reach it. This plugin opens a second entry point on the outside
+(default `0.0.0.0:3082`): visitors first pass a **username/password login**, and after a successful
+login the gateway **reverse-proxies everything** (HTTP + WebSocket) to the desktop host. The desktop
+host itself keeps listening on loopback only.
 
-反代目标端口是**运行时自动发现**的（读宿主 `webServer` 的实测监听端口），不写死任何值：
-0.1.x/0.2.0 的桌面宿主曾固定监听 `127.0.0.1:19387`，但**0.2.1 起 `dsh-desktop-host` 改用
-`--port 0`（随机端口，本机实测 `32489`）**——钉死端口会让插件在宿主换端口后静默代理到错误目标，
-表现为「登录成功但页面全白」。
+The reverse-proxy target port is **discovered at runtime** (by reading the host `webServer`'s actual
+listening port); no value is hardcoded. Desktop hosts from 0.1.x/0.2.0 used to listen on a fixed
+`127.0.0.1:19387`, but **since 0.2.1 `dsh-desktop-host` uses `--port 0`** (a random port; `32489` was
+observed on this machine) — pinning the port would make the plugin silently proxy to the wrong target
+after the host changes port, showing up as "login succeeds but the page is blank".
 
-零运行时依赖（只用 Node.js 内置模块），Node 22+ ESM。
+Zero runtime dependencies (Node.js built-in modules only), Node 22+ ESM.
 
-> 本项目是 [dsh-login-gateway](https://github.com/runfali/dsh-login-gateway) 的**桌面端**二次开发版：
-> 同一套登录墙 / 反代 / 令牌交换内核，默认部署面改成桌面宿主。两个仓库可以同时跑在同一台
-> 机器的两个 profile 上——端口与数据目录都已分开。
+> This project is the **desktop** fork of [dsh-login-gateway](https://github.com/runfali/dsh-login-gateway):
+> the same login-wall / reverse-proxy / token-exchange core, with the default deployment surface
+> retargeted at the desktop host. Both repositories can run at the same time on two profiles of the
+> same machine — ports and data directories are already separated.
 
 > [!WARNING]
-> **平台支持：目前仅在 Windows 上测试通过。** Linux 与 macOS 未经验证，请勿直接用于生产。
+> **Platform support: verified on Windows only.** Linux and macOS are unverified; do not use them in
+> production as-is.
 >
-> 具体未覆盖的面：
-> - 防火墙放行用的是 Windows 专用命令（`New-NetFirewallRule`），Linux/macOS 需自行等效配置；
-> - `nativeOpenAvailable()` 的原生"在应用中打开"分支只在 Windows 上验证过；
-> - 证书路径、令牌文件路径的写法按 Windows 习惯给出（`%USERPROFILE%`、盘符），其它平台需换成 POSIX 路径；
-> - 全部 185 个测试用例的实测环境是 Windows + Node 24。
+> Specifically uncovered:
+> - the firewall rule uses a Windows-only command (`New-NetFirewallRule`); on Linux/macOS you must
+>   configure an equivalent rule yourself;
+> - the `nativeOpenAvailable()` "open in app" branch is verified on Windows only;
+> - certificate and token file paths are written in Windows style (`%USERPROFILE%`, drive letters);
+>   other platforms need POSIX paths;
+> - all 185 test cases ran on Windows + Node 24.
 >
-> 在其它平台使用前，请先跑 `node --test` 并自行验证局域网访问链路。
+> Before using it on another platform, run `node --test` yourself and verify the LAN access path.
 
 ---
 
-## 与 web 版的差别（只有这些）
+## Differences from the web version (only these)
 
-| 项 | web 版 dsh-login-gateway | 本仓（桌面版） |
+| Item | Web version dsh-login-gateway | This repo (desktop) |
 |---|---|---|
-| 外部入口端口 | 3081 | **3082** |
-| 反代目标 | 固定 127.0.0.1:**3080**（`dsh web`） | **运行时自动发现**宿主 `webServer` 实测端口，不写死（兜底值已失效，见「版本兼容」） |
-| 用户存储 | `~/.dsh-login-gateway/` | `~/.dsh-login-gateway-desktop/` |
-| 安装 profile | `web`（`dsh plugin --profile web add`） | `desktop`（应用内插件页，见下） |
-| 登录墙 / 反代 / 令牌交换 / 限速 / 改密 | 完全相同 | 完全相同 |
+| External entry port | 3081 | **3082** |
+| Proxy target | fixed 127.0.0.1:**3080** (`dsh web`) | **runtime-discovered** host `webServer` port, nothing hardcoded (the fallback value is stale; see "Version compatibility") |
+| User store | `~/.dsh-login-gateway/` | `~/.dsh-login-gateway-desktop/` |
+| Install profile | `web` (`dsh plugin --profile web add`) | `desktop` (in-app plugin page; see below) |
+| Login wall / reverse proxy / token exchange / rate limiting / password change | identical | identical |
 
-端口分开是刻意的：桌面宿主和 `dsh web` 可能同时跑在同一台机器上，撞端口会 `EADDRINUSE`；
-用户目录分开是刻意的：两个门卫各管各的账号与一次性令牌。
+Ports are separated on purpose: the desktop host and `dsh web` may run on the same machine at the same
+time, and a collision would raise `EADDRINUSE`; user directories are separated on purpose so the two
+gateways each manage their own accounts and one-time tokens.
 
 ---
 
-## 桌面端安装
+## Desktop installation
 
-桌面 profile 由 Electron 独占管理——`dsh plugin --profile desktop add` 会被 CLI 直接拒绝：
+The desktop profile is managed exclusively by Electron — `dsh plugin --profile desktop add` is rejected
+by the CLI outright:
 
 ```
 error: profile "desktop" is managed exclusively by the Electron application
 ```
 
-因此装法有三种，任选其一：
+So there are three ways to install; pick any one:
 
-**方式 A：应用内插件页（推荐）**
+**Option A: in-app plugin page (recommended)**
 
-打开 dsh Desktop → 左侧 **插件** 页 → 安装本地目录 `D:\DSH\dsh-login-gateway-desktop`
-（或本仓所在路径）。插件页走的是与应用同一套 Plugin Manager，会把包名追加进
-`~/.dsh/profiles/desktop/package.json` 的 `dsh.profile.bundles`。
+Open dsh Desktop → the **Plugins** page on the left → install the local directory containing this repo.
+The plugin page uses the same Plugin Manager as the app and appends the package name to
+`dsh.profile.bundles` in `~/.dsh/profiles/desktop/package.json`.
 
-**方式 B：手改 profile 清单 + pnpm**
+**Option B: edit the profile manifest by hand + pnpm**
 
 ```powershell
-# 1) 关掉 dsh Desktop（profile 有锁，运行中改会被 DesktopProjectManager 拒绝）
-# 2) 在桌面 profile 里把本仓库装成 link
+# 1) Quit dsh Desktop (the profile is locked; editing while it runs is rejected by DesktopProjectManager)
+# 2) Install this repo as a link in the desktop profile
 cd $env:USERPROFILE\.dsh\profiles\desktop
 pnpm add "link:D:/DSH/dsh-login-gateway-desktop"
-# 3) 编辑 package.json，把 @runfa.li/dsh-login-gateway-desktop 追加到 dsh.profile.bundles 末尾
-# 4) 重启 dsh Desktop
+# 3) Edit package.json and append @runfa.li/dsh-login-gateway-desktop to the end of dsh.profile.bundles
+# 4) Restart dsh Desktop
 ```
 
-**方式 C：让 dsh 自己装**
+**Option C: let dsh install it**
 
-在 dsh Desktop 的会话里让 agent 调用插件管理工具（`tool-plugin-manager`）安装本目录。
+In a dsh Desktop session, ask the agent to call the plugin-manager tool (`tool-plugin-manager`) to install
+this directory.
 
-装好后**重启 dsh Desktop** 生效。
+After installing, **restart dsh Desktop** for it to take effect.
 
-### 从 npm 安装
+### Install from npm
 
-本包在 npm 上的名字是 `@runfa.li/dsh-login-gateway-desktop`（scope 即 npm 账号 `runfa.li`）。
-**npm 版本走本插件自己的语义化线**（`0.1.0` 起），与 git tag 对齐的宿主版本号无关（见「发布」）。
-稳定版在 `latest`，预发布版（带 `-`）在 `next`：
+This package is published on npm as `@runfa.li/dsh-login-gateway-desktop` (the scope is the npm account
+`runfa.li`). **The npm version follows this plugin's own semver line** (from `0.1.0`), unrelated to the
+host-aligned git tag (see "Publishing"). Stable releases sit on `latest`; prereleases (containing `-`)
+sit on `next`:
 
 ```
-# 桌面端：应用内 插件 页 → 安装 → 填包名
+# Desktop: in-app Plugins page → Install → enter the package name
 @runfa.li/dsh-login-gateway-desktop
 ```
 
-插件页走的是与应用同一套 Plugin Manager（同「方式 A」），会把包名写进 `~/.dsh/profiles/desktop/package.json`。
-`dsh plugin --profile desktop add` 依然会被 CLI 拒绝——桌面 profile 只能由应用侧写入。
+The plugin page uses the same Plugin Manager as the app (same as Option A) and writes the package name into
+`~/.dsh/profiles/desktop/package.json`. `dsh plugin --profile desktop add` is still rejected by the CLI —
+the desktop profile can only be written by the app side.
 
 ---
 
-## 快速开始（首次使用）
+## Quick start (first use)
 
-1. 拿一次性初始化令牌，二选一：
-   - 看 dsh Desktop 的宿主日志：门卫启动时会打印一行
-     `[login-gateway] 登录门卫未初始化，请访问 http://<主机>:3082/setup 并输入一次性令牌：XXXX-...`
-   - 读令牌文件：`%USERPROFILE%\.dsh-login-gateway-desktop\setup-token.txt`
-2. 浏览器打开 `http://<这台电脑的局域网IP>:3082/setup`，输入令牌 + 管理员用户名 + 密码（≥8 位）。
-3. 初始化完成后跳转登录页，用刚建的账号登录，即可进入**这台电脑上正在运行的 dsh Desktop**。
+1. Get the one-time setup token, either way:
+   - from the dsh Desktop host log: the gateway prints a line like
+     `[login-gateway] gateway not initialized, visit http://<host>:3082/setup and enter the one-time token: XXXX-...`
+     at startup when uninitialized;
+   - or read the token file: `%USERPROFILE%\.dsh-login-gateway-desktop\setup-token.txt`
+2. Open `http://<this machine's LAN IP>:3082/setup` in a browser and enter the token + admin username +
+   password (8+ characters).
+3. After setup completes you are redirected to the login page; sign in with the account you just created
+   to enter **the dsh Desktop running on this machine**.
 
-> 令牌只在未初始化阶段有效；初始化完成后 `/setup` 返回 410，令牌文件被删除。
+> The token is valid only while uninitialized; once setup is done `/setup` returns 410 and the token
+> file is deleted.
 
 ---
 
-## 局域网访问
+## LAN access
 
-1. 确认门卫在监听：`netstat -ano | findstr 3082`（应为 `0.0.0.0:3082`）。
-2. 其他电脑打开 `http://<本机局域网IP>:3082`。
-3. 放行防火墙入站端口 3082（管理员 PowerShell）：
+1. Confirm the gateway is listening: `netstat -ano | findstr 3082` (should show `0.0.0.0:3082`).
+2. On another computer open `http://<this machine's LAN IP>:3082`.
+3. Allow inbound port 3082 through the firewall (admin PowerShell):
    ```powershell
    New-NetFirewallRule -DisplayName "dsh desktop gateway 3082" -Direction Inbound -Protocol TCP -LocalPort 3082 -Action Allow
    ```
 
-多网卡机器用真实的局域网 IPv4（`ipconfig`），不要用 `127.0.0.1` 或 WSL 的虚拟网卡地址。
+On multi-NIC machines use the real LAN IPv4 (`ipconfig`); do not use `127.0.0.1` or a WSL virtual NIC address.
 
 ---
 
-## HTTPS（自签证书）
+## HTTPS (self-signed certificate)
 
-门卫**自带 TLS**，不需要前置 nginx/caddy。默认是明文 HTTP，打开 TLS 只需三步。
+The gateway **ships its own TLS** — no fronting nginx/caddy needed. It defaults to plain HTTP; enabling
+TLS takes three steps.
 
-### 1. 生成自签证书
+### 1. Generate a self-signed certificate
 
-一条命令即可，**无需任何第三方工具链**——用系统 `openssl`：
+One command, **no third-party toolchain** — just the system `openssl`:
 
 ```powershell
 New-Item -ItemType Directory -Force -Path "$env:USERPROFILE\.dsh\certs" | Out-Null
@@ -134,18 +153,20 @@ openssl req -x509 -newkey rsa:2048 -nodes -days 825 `
   -keyout "$env:USERPROFILE\.dsh\certs\gateway-key.pem" `
   -out    "$env:USERPROFILE\.dsh\certs\gateway-cert.pem" `
   -subj "/CN=dsh-desktop-gateway" `
-  -addext "subjectAltName=IP:127.0.0.1,IP:<你的局域网IP>,DNS:localhost,DNS:<你的主机名>"
+  -addext "subjectAltName=IP:127.0.0.1,IP:<your LAN IP>,DNS:localhost,DNS:<your hostname>"
 ```
 
-**SAN 必须按你实际的访问地址填写**（把 `<你的局域网IP>` 换成 `ipconfig` 里的真实 IPv4）。
-浏览器是拿你地址栏里的地址去校验证书 SAN 的——只写 IP 就用 IP 访问，只写域名就用域名访问，
-对不上就是证书错误。**换网络（换 Wi-Fi、换网段）后 IP 变了，需要重新签一张。**
+**The SAN must match the address you actually browse to** (replace `<your LAN IP>` with the real IPv4 from
+`ipconfig`). The browser checks the certificate SAN against the address in the address bar — IP-only
+certificates must be browsed to by IP, domain-only ones by domain; a mismatch is a certificate error.
+**After switching networks (different Wi-Fi / subnet) the IP changes and you must re-issue the certificate.**
 
-证书放在 `%USERPROFILE%\.dsh\certs\` 是刻意的：在插件仓库之外，不会被误提交进版本库。
+Certificates live in `%USERPROFILE%\.dsh\certs\` on purpose: outside the plugin repo, so they cannot be
+committed by accident.
 
-### 2. 在 profile 用户层启用
+### 2. Enable it in the profile user layer
 
-编辑 `~/.dsh/profiles/desktop/cordis.patch.yml`，追加：
+Edit `~/.dsh/profiles/desktop/cordis.patch.yml` and append:
 
 ```yaml
 - id: login-gateway
@@ -159,89 +180,104 @@ openssl req -x509 -newkey rsa:2048 -nodes -days 825 `
     clientLoopbackTrust: true
     tls:
       enabled: true
-      certPath: 'C:\Users\<你>\.dsh\certs\gateway-cert.pem'
-      keyPath: 'C:\Users\<你>\.dsh\certs\gateway-key.pem'
+      certPath: 'C:\Users\<you>\.dsh\certs\gateway-cert.pem'
+      keyPath: 'C:\Users\<you>\.dsh\certs\gateway-key.pem'
 ```
 
-补丁是**整段替换** `config`——上面把默认项全部写全了，漏写一项就会回退成代码默认值。
+A patch **replaces the whole `config` block** — the example above writes every default out in full; omitting
+an item falls back to the code default for that item.
 
-### 3. 重启 dsh Desktop
+### 3. Restart dsh Desktop
 
-profile 配置是**加载期**读取的，改完必须重启桌面端才生效（不像 `settings.yaml` 会热更新）。
+Profile config is read at **load time**; editing it requires a desktop restart to take effect (unlike
+`settings.yaml`, which hot-reloads).
 
-### 生效后的变化
+### What changes once it takes effect
 
-| 项 | 之前 | 之后 |
+| Item | Before | After |
 |---|---|---|
-| 入口协议 | `http://<主机>:3082` | `https://<主机>:3082` |
-| 会话 Cookie | 无 Secure 标记 | 自动带 `Secure` |
-| 响应头 | 无 HSTS | `Strict-Transport-Security: max-age=31536000` |
+| Entry protocol | `http://<host>:3082` | `https://<host>:3082` |
+| Session cookie | no `Secure` flag | gets `Secure` automatically |
+| Response headers | no HSTS | `Strict-Transport-Security: max-age=31536000` |
 
-### 让浏览器信任自签证书
+### Making the browser trust the self-signed certificate
 
-自签证书不在系统信任库里，浏览器首次访问会拦一次。三选一：
+A self-signed certificate is not in the system trust store, so the browser blocks the first visit. Pick one:
 
-1. **单次放行**：点"高级" → "继续前往"（每次新会话都要点）。
-2. **导入信任库（推荐）**：双击 `gateway-cert.pem` → 安装到"受信任的根证书颁发机构"。之后所有 SAN 内的地址都不再报警。
-3. **让其它电脑也信任**：把 `gateway-cert.pem`（**只给证书，绝不给 `gateway-key.pem`**）拷到那台机器，同样导入受信任根存储。
+1. **One-off bypass**: click "Advanced" → "Continue" (needed once per new session).
+2. **Import into the trust store (recommended)**: double-click `gateway-cert.pem` → install into "Trusted
+   Root Certification Authorities". Afterwards every address covered by the SAN stops warning.
+3. **Make other computers trust it too**: copy `gateway-cert.pem` (**the certificate only — never
+   `gateway-key.pem`**) to that machine and import it into its trusted root store the same way.
 
 > [!IMPORTANT]
-> **HSTS 是一道单向门。** 开启 TLS 后门卫会给浏览器下发 `max-age=31536000`（一年）的 HSTS，
-> 浏览器在这一年内对该主机**强制走 HTTPS**，即使你之后改回明文 HTTP 也会被自动跳转。
-> 若确定要退回 HTTP，需在浏览器里清掉该主机的 HSTS 记录
-> （Chrome/Edge：`chrome://net-internals/#hsts` → Delete domain security policies）。
+> **HSTS is a one-way door.** With TLS on, the gateway sends browsers an HSTS policy of
+> `max-age=31536000` (one year): for that whole year the browser **forces HTTPS** for this host, even if
+> you later switch back to plain HTTP you will be auto-redirected.
+> To go back to HTTP for real, delete the host's HSTS record in the browser
+> (Chrome/Edge: `chrome://net-internals/#hsts` → Delete domain security policies).
 
 > [!NOTE]
-> **TLS 只加密"浏览器 → 门卫"这一跳。** 门卫到宿主是本机回环（`127.0.0.1`），本来就是明文且不出网，
-> 无需加密。所以自带 TLS 与前置反代 TLS 二选一即可，不要叠加。
+> **TLS encrypts only the "browser → gateway" hop.** Gateway-to-host traffic is local loopback
+> (`127.0.0.1`), already plaintext and never leaving the machine, so it needs no encryption. Built-in TLS
+> and a fronting reverse-proxy TLS are alternatives — do not stack them.
 
 ---
 
-## 工作原理
+## How it works
 
 ```
-局域网浏览器 ──HTTP/WS──▶ 0.0.0.0:3082（门卫：登录校验 + 会话 Cookie）
-                              │ 通过校验后全量反代（Host/Origin 改写为 loopback 形态）
-                              ▼
-                    127.0.0.1:<自动发现的宿主端口>（dsh Desktop 宿主，信任围栏放行）
+LAN browser ──HTTP/WS──▶ 0.0.0.0:3082 (gateway: login check + session cookie)
+                               │ after login, fully reverse-proxied (Host/Origin rewritten to loopback form)
+                               ▼
+                     127.0.0.1:<auto-discovered host port> (dsh Desktop host, trust fence lets it through)
 ```
 
-三个要点：
+Three key points:
 
-1. **信任围栏**：dsh 0.1.2+ 的 `/api` 会校验 `Host`，非 loopback 一律 403。门卫把
-   `Host`/`Origin`/`Sec-Fetch-Site` 改写成 loopback 形态，让宿主把请求当作本机请求放行。
-2. **浏览器鉴权（令牌交换）**：dsh 0.1.2+ 起首页与 `/api` 必须携带宿主签发的 `dsh-auth-*`
-   Cookie，而该 Cookie 只能用启动令牌换取。启动令牌只打印在宿主终端里，远端浏览器拿不到
-   ——所以门卫在「已登录用户的首页导航」上**代跑一次交换**，把 `303 + Set-Cookie` 原样透传给
-   浏览器。令牌只出现在门卫→宿主这一跳，不进入任何下发给浏览器的内容。
-3. **HTML 注入**：经非 loopback 的 `http://` 页面访问时浏览器处于**非安全上下文**，
-   `crypto.randomUUID` 不存在，dsh 客户端会启动即崩。门卫在反代 HTML 时注入 polyfill；
-   同时注入「改密 / 退出」悬浮栏，并修正 dsh 的 loopback 判定（否则设置页会退化成内存
-   持久化，改了不生效且不报错）。
-
----
-
-## 界面语言（中文 / 英文）
-
-门卫**自产**的界面与文案都是中英双语：登录页、初始化页、错误提示（登录失败、锁定、密码校验……）、
-以及注入到 dsh 页面里的「改密 / 退出」悬浮栏。**默认中文。**
-
-判定优先级（高 → 低）：
-
-1. 配置项 `locale` 钉死（`zh` / `en`）——写了就完全不随浏览器变，此时页面上**不显示**语言按钮；
-2. 用户手动切换：登录页 / 初始化页右上角的语言按钮，选择写进 Cookie `dsh_gw_locale`（一年有效，未登录也可用）；
-3. 浏览器 `Accept-Language`；
-4. 兜底 `zh`。
-
-切换动作是 `POST /__gateway/locale?lang=zh|en`：只写 Cookie、不碰会话，非法 `lang` 返回 400；
-配置项 `locale` 已钉死时该端点返回 409（写了也不会生效，不做无声的空操作）。
-dsh 自身的界面语言不归门卫管——门卫只翻译它自己产出的那部分文字。
+1. **Trust fence**: since dsh 0.1.2, `/api` validates the `Host` header and returns 403 for anything
+   non-loopback. The gateway rewrites `Host`/`Origin`/`Sec-Fetch-Site` into loopback form so the host
+   treats the request as a local one and lets it through.
+2. **Browser auth (token exchange)**: since dsh 0.1.2 the home page and `/api` require a host-issued
+   `dsh-auth-*` cookie, and that cookie can only be minted with the launch token. The launch token is
+   printed only in the host terminal, so a remote browser can never have it — the gateway therefore
+   **performs the exchange once on behalf of the signed-in user's home-page navigation**, passing the
+   `303 + Set-Cookie` response straight through to the browser. The token appears only on the
+   gateway→host hop and never in anything sent to the browser.
+3. **HTML injection**: over non-loopback `http://` the browser is in a **non-secure context**, where
+   `crypto.randomUUID` does not exist and the dsh client crashes on startup. The gateway injects a polyfill
+   while proxying HTML; it also injects the "change password / sign out" floating bar and fixes dsh's
+   loopback detection (otherwise the settings page degrades to in-memory persistence: changes silently
+   do not stick, and nothing errors).
 
 ---
 
-## 配置项
+## UI language (Chinese / English)
 
-随包挂载层（`cordis.patch.yml`）只给默认值。要改就在桌面 profile 的用户层覆盖：
+Everything the gateway **produces itself** is bilingual: the login page, the setup page, error messages
+(sign-in failure, lockout, password rules, …), and the "change password / sign out" floating bar injected
+into dsh pages. **Chinese is the default.**
+
+Resolution priority (high → low):
+
+1. the `locale` config item pins it (`zh` / `en`) — once written it never follows the browser, and the
+   language button is **not shown** on the page;
+2. manual switching: the language button at the top-right of the login/setup pages; the choice is stored in
+   the `dsh_gw_locale` cookie (one-year lifetime, usable before sign-in);
+3. the browser's `Accept-Language`; 
+4. fallback `zh`.
+
+Switching is `POST /__gateway/locale?lang=zh|en`: it only writes the cookie and never touches the session;
+an invalid `lang` returns 400; when `locale` is pinned that endpoint returns 409 (writing would have no
+effect, so no silent no-op). dsh's own UI language is not the gateway's business — the gateway translates
+only the text it produces itself.
+
+---
+
+## Configuration
+
+The bundled mount layer (`cordis.patch.yml`) provides only defaults. To change something, override it in the
+desktop profile's user layer:
 
 ```yaml
 # ~/.dsh/profiles/desktop/cordis.patch.yml
@@ -250,235 +286,254 @@ dsh 自身的界面语言不归门卫管——门卫只翻译它自己产出的�
     listenHost: '0.0.0.0'
     listenPort: 3082
     targetHost: '127.0.0.1'
-    # targetPort 故意不写 = 自动发现（运行时读宿主 webServer 实测端口）。
-    # 0.2.1 起宿主端口是随机的（--port 0），兜底值已失效——除排障外不要显式写死。
+    # targetPort intentionally omitted = auto-discovery (reads the host webServer's actual port at
+    # runtime). Since 0.2.1 the host port is random (--port 0) and the fallback value is stale —
+    # do not pin it explicitly outside of troubleshooting.
     sessionTtlHours: 24
     maxLoginAttempts: 5
     lockMinutes: 5
     clientLoopbackTrust: true
 ```
 
-注意：补丁是**整段替换** `config`，覆盖时必须把要保留的项全部写全。
+Note: a patch **replaces the whole `config` block** — write every item you want to keep when overriding.
 
-| 字段 | 默认 | 说明 |
+| Field | Default | Description |
 |---|---|---|
-| `listenHost` | `0.0.0.0` | 门卫监听地址 |
-| `listenPort` | `3082` | 门卫监听端口（3081 留给 web 版） |
-| `targetHost` | `127.0.0.1` | 桌面宿主地址 |
-| `targetPort` | *自动发现* | 不写 = 运行时读宿主 `webServer` 实测端口；0.2.1 起宿主端口随机（`--port 0`），写死仅用于排障 |
-| `sessionTtlHours` | `24` | 登录会话有效期 |
-| `maxLoginAttempts` | `5` | 单维度失败上限 |
-| `lockMinutes` | `5` | 触发上限后的锁定时长 |
-| `clientLoopbackTrust` | `true` | 注入 loopback 信任补丁（设置持久化必需） |
-| `settingsFileDownload` | `true` | 暴露 `/__gateway/settings.yaml` 下载路由 |
-| `trustProxy` | `false` | 前置反代时置 true 才信 `X-Forwarded-For` |
-| `tls` | 无 | 自带 HTTPS：`{ enabled: true, certPath, keyPath }`。启用后自动开 `secureCookie`（Cookie 带 Secure）并下发 HSTS；证书读不到会**显式启动失败**（fail-fast），不会静默退回明文 |
-| `locale` | *自动* | 界面语言：`zh` / `en` 钉死；不写 = 按 Cookie → `Accept-Language` → 中文 自动判定（见「界面语言（中文 / 英文）」） |
+| `listenHost` | `0.0.0.0` | Gateway listen address |
+| `listenPort` | `3082` | Gateway listen port (3081 left for the web version) |
+| `targetHost` | `127.0.0.1` | Desktop host address |
+| `targetPort` | *auto-discovery* | Omitted = read the host `webServer`'s actual port at runtime; since 0.2.1 the host port is random (`--port 0`), pin it only for troubleshooting |
+| `sessionTtlHours` | `24` | Login session lifetime |
+| `maxLoginAttempts` | `5` | Per-dimension failure cap |
+| `lockMinutes` | `5` | Lockout duration once the cap is hit |
+| `clientLoopbackTrust` | `true` | Inject the loopback-trust patch (required for settings persistence) |
+| `settingsFileDownload` | `true` | Expose the `/__gateway/settings.yaml` download route |
+| `trustProxy` | `false` | Set to `true` only behind a fronting reverse proxy that you trust `X-Forwarded-For` from |
+| `tls` | none | Built-in HTTPS: `{ enabled: true, certPath, keyPath }`. Enabling it auto-enables `secureCookie` (cookies get `Secure`) and sends HSTS; an unreadable certificate **fails startup loudly** (fail-fast) instead of silently falling back to plaintext |
+| `locale` | *auto* | UI language: pin `zh` / `en`; omitted = cookie → `Accept-Language` → Chinese (see "UI language") |
 
 ---
 
-## 故障排查
+## Troubleshooting
 
-| 现象 | 原因与处理 |
+| Symptom | Cause & fix |
 |---|---|
-| 其他电脑连不上 | 防火墙没放行 3082；或门卫没起（看宿主日志里的 `外部入口已启动`） |
-| 登录后页面白屏 | 宿主没在跑：确认 dsh Desktop 开着，`netstat -ano | findstr LISTENING` 里有宿主进程在听回环端口。**0.2.1 起宿主端口是随机的**（`--port 0`），别按 19387 找 |
-| 登录后 `502` | 反代目标不可达。看启动日志 `外部入口已启动…反代至 …`（会标注「自动发现/兜底」），确认它指的端口确实在听；只有日志显示「兜底」时才需要处理 |
-| 设置改了不生效 | `clientLoopbackTrust` 被关掉了，设置页退化成内存持久化 |
-| 页面能开但交互报错 | 非安全上下文缺 `crypto.randomUUID`：确认 HTML 注入没被前置反代剥掉 |
-| 开了 tls 后端口连不上 | 证书路径写错或文件不可读（启动会 fail-fast 报错）；确认是否同时起了别的服务占端口 |
-| 浏览器报证书无效 | 自签证书未被信任，或 SAN 里没有你地址栏用的那个地址（IP/域名不匹配）。重签并把 SAN 写全，或把 `gateway-cert.pem` 导入受信任根存储 |
-| 改回 http 却被自动跳 https | 之前收了 HSTS（一年有效）。到浏览器的 `net-internals/#hsts` 删掉该域名的安全策略 |
-| 忘记密码 | 删掉 `%USERPROFILE%\.dsh-login-gateway-desktop\users.json`，重启后重新走 `/setup` |
+| Other computers cannot connect | Firewall does not allow 3082; or the gateway is not up (look for `external entry started` in the host log) |
+| Blank page after login | Host is not running: make sure dsh Desktop is open and a host process is listening on a loopback port (`netstat -ano \| findstr LISTENING`). **Since 0.2.1 the host port is random** (`--port 0`) — do not look for 19387 |
+| `502` after login | Reverse-proxy target unreachable. Check the startup log (`external entry started… proxying to …`, which labels "auto-discovery/fallback"); confirm that port really is listening; only act if the log says "fallback" |
+| Settings changes do not stick | `clientLoopbackTrust` was turned off; the settings page degraded to in-memory persistence |
+| Page loads but interactions error | Missing `crypto.randomUUID` in a non-secure context: check that the fronting proxy did not strip the HTML injection |
+| Port unreachable after enabling TLS | Wrong certificate path or unreadable file (startup fails fast with an error); also check whether another service took the port |
+| Browser rejects the certificate | Self-signed cert not trusted, or the SAN does not cover the address in the address bar (IP/domain mismatch). Re-issue with a complete SAN, or import `gateway-cert.pem` into the trusted root store |
+| Switching back to HTTP still auto-upgrades to HTTPS | A previous HSTS policy (one-year lifetime) is still in the browser. Delete that domain's security policy at `net-internals/#hsts` |
+| Forgot the password | Delete `%USERPROFILE%\.dsh-login-gateway-desktop\users.json` and redo `/setup` after a restart |
 
 ---
 
-## 安全说明
+## Security notes
 
-- 门卫只提供**登录墙 + 反代**，不改变 dsh 本身的权限模型：登录进来的用户对这台电脑拥有
-  dsh Desktop 的全部能力（跑命令、改文件）。**只在你信任的网络里开**。
-- 跨公网访问**必须开 TLS**（见上方「HTTPS（自签证书）」）：明文 HTTP 下密码与 Session Cookie
-  以明文过网，且浏览器处于非安全上下文。
-- 登录失败限速是双维度的（IP + 用户名），并有全局节流防 CPU 打满。
-- 会话 Cookie 默认绑定 User-Agent，被嗅探后在别的客户端上不可复用。
-- `trustProxy` 直连场景必须保持 `false`，否则攻击者可伪造 `X-Forwarded-For` 绕过限速。
+- The gateway provides only a **login wall + reverse proxy**; it does not change dsh's own permission model:
+  a signed-in user has **all of** dsh Desktop's capabilities on this machine (run commands, edit files).
+  **Only enable it on networks you trust.**
+- Cross-internet access **must use TLS** (see "HTTPS (self-signed certificate)"): over plaintext HTTP the
+  password and session cookie travel in cleartext and the browser sits in a non-secure context.
+- Login-failure rate limiting is two-dimensional (IP + username), plus a global throttle against CPU exhaustion.
+- The session cookie is bound to the User-Agent by default, so a sniffed cookie cannot be replayed from
+  another client.
+- Keep `trustProxy` at `false` for direct connections, otherwise an attacker can spoof `X-Forwarded-For`
+  to bypass rate limiting.
 
 ---
 
-## 版本兼容
+## Version compatibility
 
-插件在 `package.json` 中声明了 `dsh.engines.dsh` 与 `peerDependencies["@deepseek-ai/dsh"]`
-（均为 `>=0.1.7-alpha.0 <0.1.8 || >=0.2.0-alpha.0 <0.3.0 || >=0.2.1-alpha.0 <0.3.0 || >=0.2.2-alpha.0 <0.3.0 || >=0.3.0-alpha.0 <0.4.0`）与 `engines.node`（`^22.19.0 || >=24.0.0`）。
+The plugin declares `dsh.engines.dsh` and `peerDependencies["@deepseek-ai/dsh"]` in `package.json`
+(both `>=0.1.7-alpha.0 <0.1.8 || >=0.2.0-alpha.0 <0.3.0 || >=0.2.1-alpha.0 <0.3.0 || >=0.2.2-alpha.0 <0.3.0 || >=0.3.0-alpha.0 <0.4.0`)
+and `engines.node` (`^22.19.0 || >=24.0.0`).
 
-> **两条版本线（2026-12-14 起解耦）**：git tag 对齐所适配的 dsh 宿主版本（`v0.3.0-rc.1` …），
-> `package.json` 的 `version` 是本插件自己的语义化版本（npm 上装到的是这一条）。
-> 例如 tag `v0.3.0-rc.1` 对应的 npm 版本是 `0.1.0`，两者不再逐字相等。
+> **Two version lines (decoupled on 2026-12-14)**: the git tag aligns with the adapted dsh host version
+> (`v0.3.0-rc.1` …), while `package.json`'s `version` is this plugin's own semver (what npm installs).
+> For example, tag `v0.3.0-rc.1` corresponds to npm version `0.1.0`; the two are no longer identical strings.
 
-> **闸的读取顺序（0.2.1-rc.3 起）**：判定函数**有 `engines.dsh` 就只读它**，没有才读
-> `peerDependencies` 里 `@deepseek-ai/dsh*` 的条目——两者都改是为了哪边生效都不输。
-> 判定带 `includePrerelease: true`（纯比较器），而 pnpm 安装期是严格 semver——预发布版必须有**同元组**
-> 预发布下界才被满足，所以 0.1.7-`rc.*`、0.2.0-`rc.*`、0.2.1-`rc.*`、0.2.2-`rc.*`、0.3.0-`rc.*` 各有自己的 clause。
-> 上界 `<0.4.0` 让未来的 `0.4.0-*` 必须先验证再放行（注意纯比较器下 `<0.4.0` 会放行 `0.4.0` 的预发布）。
+> **Gate read order (since 0.2.1-rc.3)**: the verdict function reads `engines.dsh` **only** when it exists,
+> otherwise it reads the `@deepseek-ai/dsh*` entries in `peerDependencies` — both fields are edited so
+> neither path loses. The verdict uses `includePrerelease: true` (a pure comparator), while pnpm's install-time
+> check is strict semver, where a prerelease needs a **same-tuple** prerelease lower bound — so
+> 0.1.7-`rc.*`, 0.2.0-`rc.*`, 0.2.1-`rc.*`, 0.2.2-`rc.*` and 0.3.0-`rc.*` each carry their own clause.
+> The `<0.4.0` upper bound forces future `0.4.0-*` releases to be verified before being let in
+> (note: under a pure comparator `<0.4.0` also admits `0.4.0` prereleases).
 
-| dsh 桌面运行时 | 状态 |
+| dsh desktop runtime | Status |
 | --- | --- |
-| `0.1.5-*` / `0.1.6-*` 及更早 | ❌ 不支持（契约收窄，见下） |
-| `0.1.7-alpha.0` ~ `0.1.7-rc.*` | ✅ 正常工作 |
-| `0.2.0-alpha.0` ~ `0.2.0-rc.*` | ✅ 正常工作 |
-| `0.2.1-alpha.0` ~ `0.2.1-rc.*` | ✅ 正常工作；真机闸放行 + 对真实宿主实测通过（见下） |
-| `0.2.2-alpha.0` ~ `0.2.2-rc.*` | ✅ 正常工作；真机闸 PASS + 契约逐条复核零漂移（见下） |
-| `0.3.0-alpha.0` ~ `0.3.0-rc.*` | ✅ **当前适配目标**；真机闸 PASS；令牌取法已按 0.3 的 `entry-url` 事件适配（见下） |
+| `0.1.5-*` / `0.1.6-*` and earlier | ❌ unsupported (contract narrowed; see below) |
+| `0.1.7-alpha.0` ~ `0.1.7-rc.*` | ✅ works |
+| `0.2.0-alpha.0` ~ `0.2.0-rc.*` | ✅ works |
+| `0.2.1-alpha.0` ~ `0.2.1-rc.*` | ✅ works; real-machine gate passed + end-to-end against a real host (see below) |
+| `0.2.2-alpha.0` ~ `0.2.2-rc.*` | ✅ works; real-machine gate PASS + contract re-verified line by line with zero drift (see below) |
+| `0.3.0-alpha.0` ~ `0.3.0-rc.*` | ✅ **current adaptation target**; real-machine gate PASS; token acquisition adapted to 0.3's `entry-url` event (see below) |
 
-> 契约收窄（2026-09-27）：桌面运行时基线是 0.1.7-rc.2，旧线不再支持。保留 `>=0.1.5-` 段会让
-> pnpm 把 `@deepseek-ai/dsh` 解析到 `0.1.5-rc.3` 并装进本仓 `node_modules`（实测发生过）。
+> Contract narrowing (2026-09-27): the desktop runtime baseline is 0.1.7-rc.2; older lines are no longer
+> supported. Keeping a `>=0.1.5-` clause makes pnpm resolve `@deepseek-ai/dsh` to `0.1.5-rc.3` into this repo's
+> `node_modules` (this actually happened).
 
-### dsh 0.2.1-rc.2 适配结论（2026-10-19）
+### dsh 0.2.1-rc.2 adaptation notes (2026-10-19)
 
-对桌面端 `D:\DeepSeek Harness`（`DeepSeek Harness.exe` `FileVersion 0.2.1-rc.2`）做了
-asar 解包源码比对 + **真机闸实测 + 真实宿主端到端实测**，要点：
+Source-level comparison inside the desktop app.asar (`D:\DeepSeek Harness`, exe `FileVersion 0.2.1-rc.2`)
++ **real-machine gate test + end-to-end test against a real host**. Key points:
 
-- **⚠️ 反代目标端口不再是固定值（本轮唯一的破坏性变更）**：0.2.0 及更早的
-  `dsh-desktop-host/lib/index.js` 硬编码 `args: ["--no-open", "--port", "19387"]`；
-  **0.2.1 起改为 `--port 0`**（由内核分配随机端口，本机实测 `32489`），
-  `19387` 在整个 app.asar 中已**搜不到**。插件依赖的「优先读宿主 `webServer` 实测端口」
-  恰好正中要害——这也是它能在 0.2.1 上照常工作的原因；但**兜底值 19387 已彻底失效**，
-  任何钉死该端口的配置都会表现为「登录成功但页面全白」。
-  `test/desktop-live-host.test.js` 已改为**运行时发现**宿主端口（`DSH_DESKTOP_HOST_PORT`
-  → `DSH_WEB_URL` → 历史端口兜底），不再硬编码——否则该组用例会在 0.2.1 上**静默 SKIP**（实测踩过）。
-- **兼容区间补 0.2.1 段**：用宿主自带的 `evaluatePluginCompatibility` 实测——**旧区间
-  `… || >=0.2.0-alpha.0 <0.3.0` 在 0.2.1-rc.2 下同样 PASS**（宿主闸带 `includePrerelease`，
-  `<0.3.0` 会放行 0.2.1-rc.2），所以这不是「不补就加载不了」。补的理由是 **pnpm 安装期
-  的严格 semver 会拒**（`0.2.1-rc.2` 判定为 `strict=false / host=true`）——安装期与启动期分叉，
-  补上后两个模式一致为 `true`。反向对照：`>=0.1.7-alpha.0 <0.1.8` 被宿主闸拒（REJECT）。
-- **新增 Host/Origin 信任围栏，且「改写三头」方案依然必需且有效**：
-  0.2.1 的 `dsh-client-connection` 引入 `isTrustedApiRequest()`，对每个 `/api` 请求校验
-  Host（须为 loopback / bind 地址 / 显式 `trustedHosts`）与 `Origin` 同源、拒绝 `Sec-Fetch-Site: cross-site`。
-  **实测**（直打宿主）：非 loopback Host → `403 forbidden`；loopback Host → `401 unauthorized`。
-  门卫把 Host/Origin 改写为 loopback 形态后正常过栅栏（经门卫拿 401 而非 403）。
-- **浏览器鉴权契约零漂移**：`authenticatedUrl(baseUrl)`、`COOKIE_PREFIX = "dsh-auth-"`、
-  `303` 令牌交换、401 文案全部与 0.1.7/0.2.0 逐字一致（`sessionCookie` 仅新增可选 `secure` 形参，
-  默认 `false` 时输出与旧版逐字相同）。
-- **client bundle 无需改动**：`configForms` 服务、`remote.$host.isLoopback` / `hostFacts`
-  （缓存键仍是 `home`）、`__ModuleLoader__.load({id, factory})` 形状均未变。
-  `dsh-client-ui-settings` 0.2.1 移除了 `persistence` 字段（settings 不再有 memory/host 分叉），
-  本插件的兜底修复按 `owner.persistence !== undefined || owner.mirror` 门控，**遇到该字段缺失时
-  自动跳过**，属预期行为、非故障。
+- **⚠️ The proxy target port is no longer fixed (the one breaking change of this round)**: 0.2.0 and earlier
+  hardcoded `args: ["--no-open", "--port", "19387"]` in `dsh-desktop-host/lib/index.js`;
+  **since 0.2.1 it is `--port 0`** (the kernel assigns a random port; `32489` was observed on this machine),
+  and `19387` can no longer be found anywhere in app.asar. The plugin's "prefer the host `webServer`'s actual
+  port" behaviour happens to be exactly what saves it — that is why it works unchanged on 0.2.1 — but the
+  **fallback value 19387 is now completely dead**: any config pinning that port shows up as "login succeeds
+  but the page is blank". `test/desktop-live-host.test.js` now **discovers the host port at runtime**
+  (`DSH_DESKTOP_HOST_PORT` → `DSH_WEB_URL` → historical-port fallback) instead of hardcoding it — otherwise
+  the suite silently SKIPs on 0.2.1 (this happened in practice).
+- **Compatibility range gains the 0.2.1 clause**: tested with the host's own `evaluatePluginCompatibility` —
+  the old range `… || >=0.2.0-alpha.0 <0.3.0` **also PASSes for 0.2.1-rc.2** (the host gate uses
+  `includePrerelease`, and `<0.3.0` admits the 0.2.1-rc.2 prerelease), so this is not a "won't load without
+  it" fix. The real reason is that **pnpm's strict install-time semver rejects** it (`0.2.1-rc.2` judges
+  `strict=false / host=true`) — install time and load time disagree; adding the clause makes both modes `true`.
+  Reverse control: `>=0.1.7-alpha.0 <0.1.8` is REJECTed by the host gate.
+- **New Host/Origin trust fence, and the "rewrite three headers" approach remains necessary and effective**:
+  0.2.1's `dsh-client-connection` introduces `isTrustedApiRequest()`, validating every `/api` request's Host
+  (must be loopback / a bind address / an explicit `trustedHosts`) and same-origin `Origin`, rejecting
+  `Sec-Fetch-Site: cross-site`. **Tested** (directly against the host): non-loopback Host → `403 forbidden`;
+  loopback Host → `401 unauthorized`. The gateway's Host/Origin rewrite to loopback form passes the fence
+  normally (401 through the gateway, not 403).
+- **Browser-auth contract has zero drift**: `authenticatedUrl(baseUrl)`, `COOKIE_PREFIX = "dsh-auth-"`, the
+  `303` token exchange and the 401 wording are all byte-identical to 0.1.7/0.2.0 (`sessionCookie` only gained
+  an optional `secure` parameter; with the default `false` its output is byte-identical to the old version).
+- **Client bundle needs no changes**: the `configForms` service, `remote.$host.isLoopback` / `hostFacts`
+  (cache key still `home`), and the `__ModuleLoader__.load({id, factory})` shape are all unchanged.
+  `dsh-client-ui-settings` removed the `persistence` field in 0.2.1 (settings no longer fork into memory/host),
+  and this plugin's fallback repair is gated on `owner.persistence !== undefined || owner.mirror`, so it
+  **automatically skips when the field is absent** — expected behaviour, not a fault.
 
-测试：`node --test`（**185 例全绿、0 跳过**，含 3 例 `desktop-live-host` 对**真实运行中的
-0.2.1-rc.2 桌面宿主**实测：直连 401 基线、门卫改写 Host 后过栅栏、响应字节一致）。
+Tests: `node --test` (**185 cases, all green, 0 skipped**, including 3 `desktop-live-host` cases against the
+**real running 0.2.1-rc.2 desktop host**: direct-connection 401 baseline, Host rewrite passing the fence,
+byte-identical responses).
 
-### dsh 0.2.2-rc.1 适配结论（2026-11-06）
+### dsh 0.2.2-rc.1 adaptation notes (2026-11-06)
 
-对桌面端 `D:\DeepSeek Harness`（`app.asar/dsh/package.json` 的 `version` = **0.2.2-rc.1**）做了
-asar 解包源码逐条复核 + **宿主自带 `evaluatePluginCompatibility` 真闸实测**。
-结论：**`src/`、`lib/client.js` 与 `cordis.patch.yml` 零改动**，改动只在声明面与守护测试。
+Line-by-line source re-verification inside `D:\DeepSeek Harness` (the desktop app.asar's `dsh/package.json`
+`version` = **0.2.2-rc.1**) + **real-gate testing with the host's own `evaluatePluginCompatibility`**. Conclusion:
+**`src/`, `lib/client.js` and `cordis.patch.yml` needed zero changes** — changes landed only in the declaration
+surface and the guard tests.
 
-- **判定闸坐标又漂了，但语义没变**：0.2.2-rc.1 在 `dsh-app-boot/lib/index.js:1097-1116`
-  （`unmetRequirements()`）：顶层 `engines.dsh` 存在则它单独判定，否则逐条判 `@deepseek-ai/dsh*`
-  的 peer；`:1094` 的 `satisfies` 仍带 `{ includePrerelease: true }`，`:1129` 的
-  `evaluatePluginCompatibility` 返回 `undefined` = PASS。**每版都要重 grep，别引旧行号**。
-- **补 0.2.2 段的真实理由是「装不上」，不是「加载被拒」**（实测数据）：
-  旧区间 `… || >=0.2.1-alpha.0 <0.3.0` 在宿主闸下判 `0.2.2-rc.1` → **PASS**
-  （`includePrerelease` 放过 `<0.3.0` 的预发布），但 **pnpm 严格模式 → `false`**。
-  补段后两种模式一致为 `true`；反向对照 `0.3.0` → 宿主闸 **REJECT**（真负例）。
-- **反代目标端口仍然必须自动发现**：`dsh-desktop-host/lib/index.js:449-455` 依旧写
-  `args: ["--no-open", "--host", "127.0.0.1", "--port", "0"]`；`dsh-host-webserver/lib/index.js:335`
-  `super(ctx, "webServer")`、`:342` 的 `port` getter 取 `server.address().port` 实测值——
-  插件读 `ctx.get('webServer').port` 的路径未变。
-- **Host/Origin 信任围栏语义未变**（`dsh-client-connection/lib/index.js:240-249`
-  `isTrustedApiRequest`）：Host 须为 loopback / `trustedHosts` / bind 地址，拒绝
-  `Sec-Fetch-Site: cross-site`，`Origin` 存在时须与 Host 同源。门卫的「改写三头」方案照旧有效。
-- **浏览器鉴权契约零漂移**：`COOKIE_PREFIX = "dsh-auth-"` + `cookieName(authority)` =
-  `base64url(sha256(authority))`（`:335-337`）；`requestAudience()`（`:307-316`）在
-  **HTTP 监听器下仍取 `host`**（只有 `secure` 才取 `origin`），而门卫→宿主这一跳是 http，
-  故按 `targetHost:targetPort` 反推 cookie 名的逻辑成立；`authenticatedUrl()`（`:440-444`）
-  仍只加 `token` 查询参数，`:458-470` 仍是「`GET /` + 单个 token → 303 + 铸 cookie」。
-- **client 侧形状未变**：`dsh-api-gateway/lib/client.browser.js:1661-1667` 的 `$host` 仍是
-  `{ home, isLoopback }` 且缓存键仍是 `home`；`dsh-client-connection/lib/client.browser.js:1421-1424`
-  的 connection handle 仍是字面量对象（`isLoopback` 可写）；`window.__ModuleLoader__` 仍在
-  `dsh-client-modules` 里。`dsh.client` manifest 的 `platform: web` / `inject` / `immediately`
-  三键继续被识别。
-- **测试**：`node --test` **185 例全绿、0 跳过**（其中 3 例 `desktop-live-host` 打的是
-  **正在运行的 0.2.2-rc.1 桌面宿主**——`DSH_WEB_URL=http://127.0.0.1:29693`，随机端口；
-  直连基线 401、经门卫拿 401 而非 403、响应逐字节一致）。`test/supply-chain.test.js` 新增 0.2.2 段守护
-  （engines 正则 + 判定表行 `0.2.2-alpha.0` / `0.2.2-rc.1` / `0.2.2`），并补一条
-  **严格模式专用**负例 `0.3.0-alpha.0`（宿主闸模式下它会 PASS，注释已写明）。
-  **变异测试**：把两串区间改回旧值 → 3 条守护当场变红，恢复后全绿。
+- **The gate's coordinates drifted again, semantics unchanged**: 0.2.2-rc.1 sits at
+  `dsh-app-boot/lib/index.js:1097-1116` (`unmetRequirements()`): a top-level `engines.dsh` is judged alone when
+  present, otherwise each `@deepseek-ai/dsh*` peer is judged; `satisfies` at `:1094` still carries
+  `{ includePrerelease: true }`, and `evaluatePluginCompatibility` at `:1129` returns `undefined` = PASS.
+  **Re-grep every version; never cite old line numbers.**
+- **The real reason for adding the 0.2.2 clause is "won't install", not "won't load"** (measured): the old
+  range `… || >=0.2.1-alpha.0 <0.3.0` judges `0.2.2-rc.1` as **PASS** under the host gate (`includePrerelease`
+  lets `<0.3.0` admit the prerelease) but **pnpm strict mode → `false`**. After adding the clause both modes
+  agree on `true`; reverse control `0.3.0` → host gate **REJECT** (a true negative).
+- **The proxy target port must still be auto-discovered**: `dsh-desktop-host/lib/index.js:449-455` still writes
+  `args: ["--no-open", "--host", "127.0.0.1", "--port", "0"]`; `dsh-host-webserver/lib/index.js:335` calls
+  `super(ctx, "webServer")` and its `:342` `port` getter takes the measured `server.address().port` — the
+  plugin's `ctx.get('webServer').port` path is unchanged.
+- **Host/Origin trust-fence semantics unchanged** (`dsh-client-connection/lib/index.js:240-249`
+  `isTrustedApiRequest`): Host must be loopback / `trustedHosts` / a bind address, `Sec-Fetch-Site: cross-site`
+  is rejected, and an `Origin`, when present, must be same-origin with the Host. The gateway's "rewrite three
+  headers" approach remains effective.
+- **Browser-auth contract has zero drift**: `COOKIE_PREFIX = "dsh-auth-"` + `cookieName(authority)` =
+  `base64url(sha256(authority))` (`:335-337`); `requestAudience()` (`:307-316`) under an **HTTP listener still
+  takes `host`** (only `secure` takes `origin`), and the gateway→host hop is http, so deriving the cookie name
+  from `targetHost:targetPort` still holds; `authenticatedUrl()` (`:440-444`) still only appends the `token`
+  query parameter, and `:458-470` still implements "`GET /` + single token → 303 + mint cookie".
+- **Client-side shapes unchanged**: `$host` in `dsh-api-gateway/lib/client.browser.js:1661-1667` is still
+  `{ home, isLoopback }` with cache key `home`; the connection handle in
+  `dsh-client-connection/lib/client.browser.js:1421-1424` is still a literal object (`isLoopback` writable);
+  `window.__ModuleLoader__` is still in `dsh-client-modules`. The `dsh.client` manifest's `platform: web` /
+  `inject` / `immediately` keys are still recognized.
+- **Tests**: `node --test` **185 cases, all green, 0 skipped** (3 `desktop-live-host` cases hit the **running
+  0.2.2-rc.1 desktop host** — `DSH_WEB_URL=http://127.0.0.1:29693`, a random port; direct baseline 401, 401
+  (not 403) through the gateway, byte-identical responses). `test/supply-chain.test.js` gains 0.2.2-clause guards
+  (engines regex + verdict-table rows `0.2.2-alpha.0` / `0.2.2-rc.1` / `0.2.2`), plus a **strict-mode-only**
+  negative `0.3.0-alpha.0` (it PASSes under the host-gate mode; the comment says so).
+  **Mutation test**: reverting both range strings to their old values turned 3 guards red on the spot; restored, all green.
 
-### dsh 0.3.0-rc.1 适配结论（2026-12-14）
+### dsh 0.3.0-rc.1 adaptation notes (2026-12-14)
 
-对桌面端 `D:\DeepSeek Harness`（`app.asar/dsh/package.json` 的 `version` = **0.3.0-rc.1**，
-`@deepseek-ai/dsh` 同为 `0.3.0-rc.1`，Cordis 4.2.0）做了 asar 源码逐条复核 +
-**宿主自带 `evaluatePluginCompatibility` 真闸实测**。结论：**有一处真断点**（令牌取法），
-其余契约零漂移。
+Line-by-line source re-verification inside `D:\DeepSeek Harness` (the desktop app.asar's `dsh/package.json`
+`version` = **0.3.0-rc.1**, `@deepseek-ai/dsh` also `0.3.0-rc.1`, Cordis 4.2.0) + **real-gate testing with the
+host's own `evaluatePluginCompatibility`**. Conclusion: **one real break point** (token acquisition), everything
+else zero drift.
 
-- **判定闸坐标**：0.3.0-rc.1 在 `dsh-app-boot/lib/index.js:7965-8024`
-  （`evaluatePluginCompatibility`）：有 `engines.dsh` 就只用它，否则逐条判
-  `@deepseek-ai/dsh*` peer；`satisfies`（`:7989-7990`）仍带 `{ includePrerelease: true }`。
-  旧区间 `… <0.3.0` 在其下判 `0.3.0-rc.1` 靠预发布侥幸 **PASS**，但 `0.3.0` 正式版
-  与 pnpm 严格模式双双 REJECT——补 `>=0.3.0-alpha.0 <0.4.0` 段消除分叉。
-- **⚠️ 唯一真断点：启动令牌取不到（`connection.authenticatedUrl` 已删除）**。
-  0.3.0 的 `HostConnectionService`（`dsh-client-connection/lib/index.js:359` 起）
-  已无 `authenticatedUrl` 方法；令牌改由 `dsh-host-authentication-token`
-  在 `webserver/entry-url` 事件里塞进 entries（`:1251-1257`，`authenticatedUrl` 现在是
-  该包内部 `BrowserAuth` 的方法）。门卫旧路恒返回 null → 首页导航永不交换 →
-  远端浏览器恒 401。本仓已适配：`resolveDshAuth` 先经
-  `ctx.emit(webServer, 'webserver/entry-url', baseUrl, entries)` 收集 entries，
-  按官方 `tokenLoginUrl` 的同源过滤（origin + pathname 一致、token 恰一条）摘出令牌；
-  旧路 `connection.authenticatedUrl` 保留兜底——按能力分叉，不按版本号分叉。
-- **端口自动发现不变**：`dsh-host-webserver` 仍 `super(ctx, "webServer")`，
-  `port` getter（`:346-348`）仍返回 `listenedPort`。
-- **围栏与 cookie 名不变**：`requestAudience` 在 HTTP 监听器下仍取 `host`
-  （`dsh-host-authentication-token/lib/index.js:76-85`），`cookieName(authority)` 仍是
-  `dsh-auth-` + base64url(sha256)（`:104-105`），303 交换仍在（`:287-314`、`:332-335` 分支）；
-  门卫的「改写三头 + 按 targetPort 反推 cookie 名」照旧成立。
-- **client 侧形状未变**：浏览器端 connection handle 仍是字面量对象（`isLoopback` 可写，
-  由页面 hostname 决定）；`configForms` 服务仍在（`dsh-client-ui-settings`）。
-  `settingsScope` 已不存在，本插件的双名尝试自动跳过，属预期。
-- **测试**：`node --test` **174 例全绿、0 跳过**（新增 `test/token-exchange.test.js` 的
-  0.3 新路用例：connection 无 `authenticatedUrl`、只经事件给令牌时交换仍成功且令牌不下发）；
-  `test/supply-chain.test.js` 新增 0.3.0 段守护 + 判定表行，严格模式负例改为 `0.4.0-alpha.0`。
-  **变异测试**：区间改回旧值 → 守护变红（见提交记录）。
-  活体验收（重启桌面端后经门卫登录打开页面）需重启本机桌面宿主，属交付后验收项，见下。
+- **Gate coordinates**: 0.3.0-rc.1 sits at `dsh-app-boot/lib/index.js:7965-8024`
+  (`evaluatePluginCompatibility`): `engines.dsh` is used alone when present, otherwise each `@deepseek-ai/dsh*`
+  peer is judged; `satisfies` (`:7989-7990`) still carries `{ includePrerelease: true }`. The old range `… <0.3.0`
+  PASSes for `0.3.0-rc.1` here only by prerelease luck, but `0.3.0` stable and pnpm strict mode both REJECT —
+  adding `>=0.3.0-alpha.0 <0.4.0` removes the fork.
+- **⚠️ The one real break point: the launch token can no longer be obtained (`connection.authenticatedUrl` was
+  deleted)**. 0.3.0's `HostConnectionService` (`dsh-client-connection/lib/index.js:359` onward) has no
+  `authenticatedUrl` method anymore; the token now arrives via `dsh-host-authentication-token` stuffing entries
+  into the `webserver/entry-url` event (`:1251-1257`; `authenticatedUrl` is now a method of that package's
+  internal `BrowserAuth`). The gateway's old path always returned null → home-page navigation never exchanged →
+  remote browsers stuck at 401 forever. This repo is adapted: `resolveDshAuth` first collects entries via
+  `ctx.emit(webServer, 'webserver/entry-url', baseUrl, entries)`, picking the token with the official
+  `tokenLoginUrl` same-origin filter (origin + pathname match, exactly one token); the old
+  `connection.authenticatedUrl` path is kept as a fallback — capability-based branching, not version-based.
+- **Port auto-discovery unchanged**: `dsh-host-webserver` still calls `super(ctx, "webServer")`, and its `port`
+  getter (`:346-348`) still returns `listenedPort`.
+- **Fence and cookie name unchanged**: `requestAudience` under an HTTP listener still takes `host`
+  (`dsh-host-authentication-token/lib/index.js:76-85`), `cookieName(authority)` is still `dsh-auth-` +
+  base64url(sha256) (`:104-105`), and the 303 exchange still exists (`:287-314`, `:332-335` branches); the
+  gateway's "rewrite three headers + derive the cookie name from targetPort" approach still holds.
+- **Client-side shapes unchanged**: the browser-side connection handle is still a literal object (`isLoopback`
+  writable, decided by the page hostname); the `configForms` service still exists (`dsh-client-ui-settings`).
+  `settingsScope` no longer exists; this plugin's dual-name attempt skips automatically, as expected.
+- **Tests**: `node --test` **174 cases, all green, 0 skipped** (new 0.3 new-path cases in
+  `test/token-exchange.test.js`: exchange still succeeds via the event-only token and the token is never sent
+  down; `test/supply-chain.test.js` gains 0.3.0-clause guards + verdict-table rows, strict-mode negative becomes
+  `0.4.0-alpha.0`). **Mutation test**: reverting the range turned the guards red (see commit history).
+  Live acceptance (sign in through the gateway into the page after a desktop restart) needs a desktop-host
+  restart and is a post-delivery verification item; see below.
 
-## 开发
+## Development
 
 ```sh
-node --test          # 全部测试（零依赖，node 内置 test runner）
+node --test          # all tests (zero dependencies, Node's built-in test runner)
 ```
 
-`docs/` 是内部适配与审计记录，不随包发布（见 `.gitignore`）。
+`docs/` holds internal adaptation and audit notes and is not published with the package (see `.gitignore`).
 
-## 发布（维护者）
+## Publishing (maintainers)
 
-**版本号就是发布开关。** 两条版本线各管一段，别再写成同一个号：
+**The version number is the release switch.** The two version lines each govern their own half — never write
+them as one number again:
 
-- **git tag** = 所适配的 dsh 宿主版本（`v0.3.0-rc.1` …），只用于对齐官方发布里程碑；
-- **`package.json` 的 `version`** = 本插件自己的语义化版本（`0.1.0` 起独立演进），npm 上装到的是这一条。
+- **git tag** = the adapted dsh host version (`v0.3.0-rc.1` …), used only to align with official release
+  milestones;
+- **`package.json`'s `version`** = this plugin's own semver (evolving independently since `0.1.0`); what npm
+  installs is this line.
 
-发版流程：改 `package.json` 的 `version`、同步 `CHANGELOG.md`、提交并 push 到 `master`；GitHub Actions
-（`.github/workflows/publish.yml`）会先用 registry 状态码判断这个版本是否已存在，不存在才 `npm publish`——
-重复发布是硬 409，所以不做「失败即重试」。
+Release flow: bump `package.json`'s `version`, sync `CHANGELOG.md`, commit and push to `master`; GitHub Actions
+(`.github/workflows/publish.yml`) first checks with a registry status code whether the version already exists
+and only then `npm publish`es — a duplicate publish is a hard 409, so there is no "retry on failure" behaviour.
 
-| 版本形态 | dist-tag | 装法 |
+| Version form | dist-tag | Install |
 |---|---|---|
-| `0.1.0`（稳定） | `latest` | `@runfa.li/dsh-login-gateway-desktop` |
-| `0.1.1-rc.1`（含 `-`，预发布） | `next` | `@runfa.li/dsh-login-gateway-desktop@next` |
+| `0.1.0` (stable) | `latest` | `@runfa.li/dsh-login-gateway-desktop` |
+| `0.1.1-rc.1` (contains `-`, prerelease) | `next` | `@runfa.li/dsh-login-gateway-desktop@next` |
 
-首次发布或本地手工发布：
+First-time or manual local publishing:
 
 ```sh
-npm login                      # 需要一个对该包有 publish 权限的账号
-npm test                       # 本仓没有也不允许安装/发布钩子（supply-chain 测试守着），这一步必须自己跑
-npm pack --dry-run             # 先看清单：files 白名单，14 个文件左右
-npm publish --dry-run          # 演练：只校验，不写 registry
-npm publish                    # 稳定版（0.1.x）：默认打 latest
-npm publish --tag next         # 预发布版本务必带标签，别把 rc 顶成 latest
+npm login                      # needs an account with publish rights to this package
+npm test                       # this repo has no install/publish hooks and forbids them (supply-chain tests guard this); run it yourself
+npm pack --dry-run             # inspect the file list first: the files whitelist, about 14 files
+npm publish --dry-run          # rehearsal: validation only, no registry writes
+npm publish                    # stable (0.1.x): defaults to latest
+npm publish --tag next         # prereleases must carry the tag; never let an rc take latest
 ```
 
-CI 侧需要仓库 Secret `NPM_TOKEN`（npm granular access token，权限只给这一个包 + publish；
-账号开了 2FA 时必须是 bypass-2FA 的 granular token，否则 CI 会卡在一次性验证码上）。
-装好后在 dsh Desktop 的插件页按包名安装，重启宿主生效。
+CI needs the repo Secret `NPM_TOKEN` (an npm granular access token scoped to this one package + publish;
+if the account has 2FA enabled it must be a bypass-2FA granular token, otherwise CI stalls on a one-time code).
+After installing, install by package name on the dsh Desktop plugin page and restart the host to take effect.
 
 ## License
 
