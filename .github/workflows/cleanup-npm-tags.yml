@@ -1,0 +1,29 @@
+name: cleanup-npm-tags
+
+# 一次性运维（2026-12-14）：把误用宿主版本号的 0.3.0-rc.1 标为废弃，并摘掉指向它的 next 标签。
+# 触发方式：改本文件后 push（path 过滤），或在 Actions 页面手动 workflow_dispatch。
+# 幂等：dist-tag 已不存在 / 版本已废弃时命令会报错，用 || true 吞掉，最后打印真实 dist-tags。
+
+on:
+  push:
+    paths:
+      - .github/workflows/cleanup-npm-tags.yml
+  workflow_dispatch:
+
+jobs:
+  cleanup:
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/setup-node@v4
+        with:
+          node-version: "24"
+          registry-url: "https://registry.npmjs.org"
+      - name: Deprecate old version and drop stale next tag
+        env:
+          NODE_AUTH_TOKEN: ${{ secrets.NPM_TOKEN }}
+        run: |
+          PKG=@runfa.li/dsh-login-gateway-desktop
+          echo "before:"; npm view "$PKG" dist-tags || true
+          npm deprecate "$PKG@0.3.0-rc.1" "版本号误用宿主 tag，请改用 0.1.x" || true
+          npm dist-tag rm "$PKG" next || true
+          echo "after:"; npm view "$PKG" dist-tags
