@@ -80,12 +80,13 @@ pnpm add "link:D:/DSH/dsh-login-gateway-desktop"
 
 ### 从 npm 安装
 
-本包在 npm 上的名字是 `@runfa.li/dsh-login-gateway-desktop`（scope 即 npm 账号 `runfa.li`）；预发布版本（`-rc`）打在 `next` 标签上，
-`latest` 留给首个稳定版——所以现在要装的话得带上标签：
+本包在 npm 上的名字是 `@runfa.li/dsh-login-gateway-desktop`（scope 即 npm 账号 `runfa.li`）。
+**npm 版本走本插件自己的语义化线**（`0.1.0` 起），与 git tag 对齐的宿主版本号无关（见「发布」）。
+稳定版在 `latest`，预发布版（带 `-`）在 `next`：
 
 ```
 # 桌面端：应用内 插件 页 → 安装 → 填包名
-@runfa.li/dsh-login-gateway-desktop@next
+@runfa.li/dsh-login-gateway-desktop
 ```
 
 插件页走的是与应用同一套 Plugin Manager（同「方式 A」），会把包名写进 `~/.dsh/profiles/desktop/package.json`。
@@ -309,6 +310,10 @@ dsh 自身的界面语言不归门卫管——门卫只翻译它自己产出的�
 插件在 `package.json` 中声明了 `dsh.engines.dsh` 与 `peerDependencies["@deepseek-ai/dsh"]`
 （均为 `>=0.1.7-alpha.0 <0.1.8 || >=0.2.0-alpha.0 <0.3.0 || >=0.2.1-alpha.0 <0.3.0 || >=0.2.2-alpha.0 <0.3.0 || >=0.3.0-alpha.0 <0.4.0`）与 `engines.node`（`^22.19.0 || >=24.0.0`）。
 
+> **两条版本线（2026-12-14 起解耦）**：git tag 对齐所适配的 dsh 宿主版本（`v0.3.0-rc.1` …），
+> `package.json` 的 `version` 是本插件自己的语义化版本（npm 上装到的是这一条）。
+> 例如 tag `v0.3.0-rc.1` 对应的 npm 版本是 `0.1.0`，两者不再逐字相等。
+
 > **闸的读取顺序（0.2.1-rc.3 起）**：判定函数**有 `engines.dsh` 就只读它**，没有才读
 > `peerDependencies` 里 `@deepseek-ai/dsh*` 的条目——两者都改是为了哪边生效都不输。
 > 判定带 `includePrerelease: true`（纯比较器），而 pnpm 安装期是严格 semver——预发布版必须有**同元组**
@@ -446,14 +451,19 @@ node --test          # 全部测试（零依赖，node 内置 test runner）
 
 ## 发布（维护者）
 
-**版本号就是发布开关。** 改 `package.json` 的 `version`（本仓惯例：与所适配的 dsh 宿主版本逐字一致）、
-同步 `CHANGELOG.md`、提交并 push 到 `master`；GitHub Actions（`.github/workflows/publish.yml`）会先用
-registry 状态码判断这个版本是否已存在，不存在才 `npm publish`——重复发布是硬 409，所以不做「失败即重试」。
+**版本号就是发布开关。** 两条版本线各管一段，别再写成同一个号：
+
+- **git tag** = 所适配的 dsh 宿主版本（`v0.3.0-rc.1` …），只用于对齐官方发布里程碑；
+- **`package.json` 的 `version`** = 本插件自己的语义化版本（`0.1.0` 起独立演进），npm 上装到的是这一条。
+
+发版流程：改 `package.json` 的 `version`、同步 `CHANGELOG.md`、提交并 push 到 `master`；GitHub Actions
+（`.github/workflows/publish.yml`）会先用 registry 状态码判断这个版本是否已存在，不存在才 `npm publish`——
+重复发布是硬 409，所以不做「失败即重试」。
 
 | 版本形态 | dist-tag | 装法 |
 |---|---|---|
-| `0.3.0-rc.1`（含 `-`，预发布） | `next` | `@runfa.li/dsh-login-gateway-desktop@next` |
-| `0.3.0`（稳定） | `latest` | `@runfa.li/dsh-login-gateway-desktop` |
+| `0.1.0`（稳定） | `latest` | `@runfa.li/dsh-login-gateway-desktop` |
+| `0.1.1-rc.1`（含 `-`，预发布） | `next` | `@runfa.li/dsh-login-gateway-desktop@next` |
 
 首次发布或本地手工发布：
 
@@ -462,6 +472,7 @@ npm login                      # 需要一个对该包有 publish 权限的账�
 npm test                       # 本仓没有也不允许安装/发布钩子（supply-chain 测试守着），这一步必须自己跑
 npm pack --dry-run             # 先看清单：files 白名单，14 个文件左右
 npm publish --dry-run          # 演练：只校验，不写 registry
+npm publish                    # 稳定版（0.1.x）：默认打 latest
 npm publish --tag next         # 预发布版本务必带标签，别把 rc 顶成 latest
 ```
 

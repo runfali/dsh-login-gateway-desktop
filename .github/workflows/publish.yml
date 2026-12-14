@@ -3,7 +3,8 @@ name: publish-npm
 # 版本号本身就是发布触发器（与 dsh-fact-memory 同一套判据）：
 # push 到 master 时，若 registry 上还没有 package.json 里的这个版本就发布，
 # 已有则跳过——重复发布是硬 409，不做「失败即重试」的假动作。
-# 预发布版本（版本号含 "-"，如 0.3.0-rc.1）打进 next 标签，不顶掉 latest。
+# npm 版本是本插件自己的语义化线（0.1.x 起），与 git tag 对齐的宿主版本（v0.3.0-rc.1 …）无关。
+# 预发布版本（版本号含 "-"，如 0.1.1-rc.1）打进 next 标签，不顶掉 latest。
 
 on:
   push:

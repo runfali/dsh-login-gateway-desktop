@@ -119,50 +119,16 @@ test('.gitignore 忽略内部文档目录', () => {
   assert.match(ignore, /^docs\/$/m, 'docs/ 必须被 git 忽略（内部审计与调研文档不外发）')
 })
 
-test('版本与兼容声明一致：engines 区间必须覆盖本仓库当前版本', () => {
-  // npm semver 预发布规则：区间内必须出现同元组预发布，预发布版才被满足。
-  // 这条用例用「手工判定表」把该规则固化，防止再出现「声明 0.1.5 却不被自己区间覆盖」。
+test('npm 包版本与宿主兼容区间解耦：版本独立语义化，不再要求被 engines 覆盖', () => {
+  // 双轨（2026-12-14 定）：git tag 对齐所适配的 dsh 宿主版本（v0.3.0-rc.1 …），
+  // npm 版本走本插件自己的语义化线（0.1.x 起独立演进）。
+  // 此前两条线共用同一个号（package.json version 逐字等于宿主版本与 tag），旧断言
+  // 「pkg.version 必须落在 engines 区间内」才成立；解耦后它只会把宿主区间钉死成 0.1.x，
+  // 属于前提已消失的保护。现在守两件事：版本号自身合法 + 兼容下界仍是 0.1.7 线。
   const range = pkg.dsh?.engines?.dsh
   assert.ok(typeof range === 'string' && range.length > 0, '必须声明 dsh.engines.dsh')
-  const version = pkg.version
-  const parse = (v) => {
-    const m = /^(\d+)\.(\d+)\.(\d+)(?:-([0-9A-Za-z.-]+))?$/.exec(v)
-    if (!m) throw new Error(`无法解析版本：${v}`)
-    return { major: +m[1], minor: +m[2], patch: +m[3], pre: m[4] ?? null }
-  }
-  const cmp = (a, b) => {
-    for (const k of ['major', 'minor', 'patch']) if (a[k] !== b[k]) return a[k] < b[k] ? -1 : 1
-    if (a.pre === b.pre) return 0
-    if (a.pre === null) return 1 // 正式版 > 预发布
-    if (b.pre === null) return -1
-    const an = a.pre.split('.'), bn = b.pre.split('.')
-    for (let i = 0; i < Math.max(an.length, bn.length); i++) {
-      const x = an[i], y = bn[i]
-      if (x === undefined) return -1
-      if (y === undefined) return 1
-      const nx = /^\d+$/.test(x), ny = /^\d+$/.test(y)
-      if (nx && ny) { if (+x !== +y) return +x < +y ? -1 : 1; continue }
-      if (nx !== ny) return nx ? -1 : 1
-      if (x !== y) return x < y ? -1 : 1
-    }
-    return 0
-  }
-  // 逐段判定：'||' 分割，每段由 >= 下界与 < 上界组成
-  const satisfied = range.split('||').some((clause) => {
-    const [lo, hi] = clause.trim().split(/\s+/)
-    if (!lo?.startsWith('>=') || !hi?.startsWith('<')) return false
-    const lower = parse(lo.slice(2)), upper = parse(hi.slice(1)), ver = parse(version)
-    if (cmp(ver, lower) < 0) return false
-    if (cmp(ver, upper) >= 0) return false
-    // 预发布例外：版本本身是预发布时，需同元组预发布出现在区间内
-    if (ver.pre !== null) {
-      const sameTuplePreInRange = lower.pre !== null && lower.major === ver.major && lower.minor === ver.minor && lower.patch === ver.patch
-        || upper.pre !== null && upper.major === ver.major && upper.minor === ver.minor && upper.patch === ver.patch
-      if (!sameTuplePreInRange) return false
-    }
-    return true
-  })
-  assert.ok(satisfied, `本仓库版本 ${version} 不被自己声明的 engines 区间「${range}」覆盖`)
+  assert.match(pkg.version, /^\d+\.\d+\.\d+(?:-[0-9A-Za-z.-]+)?$/, 'package.json version 必须是合法 semver')
+  assert.match(range, />=\s*0\.1\.7-/, 'engines 下界必须仍是 0.1.7 线（契约收窄后不再支持更早版本）')
 })
 
 test('engines 必须显式覆盖 0.1.7 / 0.2.0 / 0.2.1 / 0.2.2 预发布段，且不得再声明 0.1.5 段（契约收窄）', () => {
