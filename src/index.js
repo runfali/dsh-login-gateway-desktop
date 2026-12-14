@@ -604,6 +604,9 @@ export function apply(ctx, config = {}) {
     const locale = resolveLocale({ configLocale: cfg.locale, cookieHeader: req.headers.cookie, acceptLanguage: req.headers['accept-language'] })
     if (pathname === '/__gateway/locale') {
       if (req.method !== 'POST') return sendText(res, 405, t(locale, 'onlyPost'))
+      // 配置钉死语言时 Cookie 不生效（resolveLocale 里配置恒胜出）：直接说明，
+      // 不写一个永远不起作用的 Cookie。
+      if (cfg.locale) return sendJson(res, 409, { error: t(locale, 'localePinned'), ok: false })
       const lang = normalizeLocale(url.searchParams.get('lang'))
       if (!lang) return sendJson(res, 400, { error: 'lang', ok: false })
       const parts = [LOCALE_COOKIE + '=' + lang, 'Max-Age=31536000', 'Path=/', 'SameSite=Lax']
@@ -617,7 +620,7 @@ export function apply(ctx, config = {}) {
 
     if (!initialized) {
       if (pathname === '/setup') {
-        if (req.method === 'GET') return sendHtml(res, 200, setupPageHtml(locale))
+        if (req.method === 'GET') return sendHtml(res, 200, setupPageHtml(locale, { pinned: Boolean(cfg.locale) }))
         if (req.method === 'POST') return handleSetup(req, res, locale)
         return sendText(res, 405, t(locale, 'onlyGetPost'))
       }
@@ -672,7 +675,7 @@ export function apply(ctx, config = {}) {
         res.end()
         return
       }
-      if (pathname === '/') return sendHtml(res, 200, loginPageHtml(locale))
+      if (pathname === '/') return sendHtml(res, 200, loginPageHtml(locale, { pinned: Boolean(cfg.locale) }))
       const hint = String(req.headers.accept ?? '').includes('text/html')
         ? t(locale, 'sessionExpired')
         : t(locale, 'notLoggedIn')

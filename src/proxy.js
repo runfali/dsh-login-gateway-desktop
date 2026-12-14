@@ -165,9 +165,9 @@ function logoutButtonTag(locale = 'zh') {
     overlay.style.cssText = 'position:fixed;inset:0;z-index:2147483647;background:rgba(1,1,2,0.72);display:flex;align-items:center;justify-content:center;'
     var card = document.createElement('div')
     card.style.cssText = 'width:min(92vw,360px);background:#141516;border:1px solid #2a2c33;border-radius:12px;padding:24px;font-size:13px;color:#f7f8f8;font-family:-apple-system,BlinkMacSystemFont,"Segoe UI","PingFang SC",sans-serif;'
-    var title = document.createElement('div'); title.textContent = JSON.stringify(L('injChangePassword')); title.style.cssText='font-size:15px;margin-bottom:14px;'
+    var title = document.createElement('div'); title.textContent = ${JSON.stringify(t(locale, 'injChangePassword'))}; title.style.cssText='font-size:15px;margin-bottom:14px;'
     card.appendChild(title)
-    var fields = [[JSON.stringify(L('injCurrentPassword')),'old-password',JSON.stringify(L('injCurrentPassword'))],[JSON.stringify(L('injNewPassword')),'new-password',JSON.stringify(L('injNewPassword'))],[JSON.stringify(L('injConfirmNewPassword')),'new-password2',JSON.stringify(L('injConfirmNewPassword'))]]
+    var fields = [[${JSON.stringify(t(locale, 'injCurrentPassword'))},'old-password',${JSON.stringify(t(locale, 'injCurrentPassword'))}],[${JSON.stringify(t(locale, 'injNewPassword'))},'new-password',${JSON.stringify(t(locale, 'injNewPassword'))}],[${JSON.stringify(t(locale, 'injConfirmNewPassword'))},'new-password2',${JSON.stringify(t(locale, 'injConfirmNewPassword'))}]]
     var inputs = []
     fields.forEach(function(f){
       var label = document.createElement('div'); label.textContent = f[0]; label.style.cssText='margin:10px 0 6px;color:#d0d6e0;'
@@ -179,9 +179,9 @@ function logoutButtonTag(locale = 'zh') {
     })
     var msg = document.createElement('div'); msg.style.cssText='min-height:16px;margin-top:10px;color:#ff6363;font-size:12px;'; msg.setAttribute('role','alert')
     var row = document.createElement('div'); row.style.cssText='display:flex;gap:8px;margin-top:12px;'
-    var cancel = document.createElement('button'); cancel.textContent=JSON.stringify(L('injCancel'))
+    var cancel = document.createElement('button'); cancel.textContent=${JSON.stringify(t(locale, 'injCancel'))}
     cancel.style.cssText = css + 'flex:1;background:#1c1e22;'
-    var submit = document.createElement('button'); submit.textContent=JSON.stringify(L('injConfirmChange'))
+    var submit = document.createElement('button'); submit.textContent=${JSON.stringify(t(locale, 'injConfirmChange'))}
     submit.style.cssText = css + 'flex:1;background:#3d5af0;border-color:#3d5af0;'
     row.appendChild(cancel); row.appendChild(submit); card.appendChild(row); card.appendChild(msg)
     overlay.appendChild(card); document.body.appendChild(overlay)
@@ -192,8 +192,8 @@ function logoutButtonTag(locale = 'zh') {
       msg.textContent = ''
       var v = {}
       inputs.forEach(function(i){ v[i.dataset.field] = i.value })
-      if (!v['old-password'] || !v['new-password']) { msg.textContent = JSON.stringify(L('injFillAll')); return }
-      if (v['new-password'] !== v['new-password2']) { msg.textContent = JSON.stringify(L('injMismatch')); return }
+      if (!v['old-password'] || !v['new-password']) { msg.textContent = ${JSON.stringify(t(locale, 'injFillAll'))}; return }
+      if (v['new-password'] !== v['new-password2']) { msg.textContent = ${JSON.stringify(t(locale, 'injMismatch'))}; return }
       submit.disabled = true
       fetch('/change-password', {
         method: 'POST',
@@ -203,15 +203,15 @@ function logoutButtonTag(locale = 'zh') {
         submit.disabled = false
         if (data && data.ok) {
           msg.style.color = '#7ee787'
-          msg.textContent = JSON.stringify(L('injChanged')) + (data.revoked ? JSON.stringify(L('injRevokedOthers')) : '')
+          msg.textContent = ${JSON.stringify(t(locale, 'injChanged'))} + (data.revoked ? ${JSON.stringify(t(locale, 'injRevokedOthers', '__N__'))}.replace('__N__', data.revoked) : '')
           setTimeout(close, 1500)
         } else {
-          msg.textContent = (data && data.error) || JSON.stringify(L('injFailed'))
+          msg.textContent = (data && data.error) || ${JSON.stringify(t(locale, 'injFailed'))}
         }
-      }).catch(function(){ submit.disabled = false; msg.textContent = JSON.stringify(L('injNetworkError')) })
+      }).catch(function(){ submit.disabled = false; msg.textContent = ${JSON.stringify(t(locale, 'injNetworkError'))} })
     }
   }
-  var mount = function(){ /* locale strings injected below via placeholders */
+  var mount = function(){ /* 文案已在服务端按 locale 插值完毕，这里不再拼字符串 */
     var bar = document.createElement('div')
     bar.id = 'dsh-gw-bar'
     bar.style.cssText = 'position:fixed;right:16px;bottom:16px;z-index:2147483647;display:flex;gap:8px;'
@@ -222,11 +222,11 @@ function logoutButtonTag(locale = 'zh') {
       b.onmouseleave = function(){ b.style.background = 'rgba(15,16,17,0.8)' }
       return b
     }
-    var pw = mkBtn('dsh-gw-changepw-btn', JSON.stringify(L('injChangePw')))
+    var pw = mkBtn('dsh-gw-changepw-btn', ${JSON.stringify(t(locale, 'injChangePw'))})
     pw.onclick = openDialog
-    var logout = mkBtn('dsh-gw-logout-btn', JSON.stringify(L('injLogout')))
+    var logout = mkBtn('dsh-gw-logout-btn', ${JSON.stringify(t(locale, 'injLogout'))})
     logout.onclick = function(){
-      if (!confirm(JSON.stringify(L('injConfirmLogout')))) return
+      if (!confirm(${JSON.stringify(t(locale, 'injConfirmLogout'))})) return
       fetch('/logout', { method: 'POST' }).finally(function(){ window.location.href = '/' })
     }
     bar.appendChild(pw); bar.appendChild(logout)

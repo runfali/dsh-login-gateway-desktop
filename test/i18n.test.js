@@ -106,3 +106,24 @@ test('API 错误文案随 Accept-Language 出英文', async () => {
     assert.match(JSON.parse(login.body).error, /Incorrect username or password/)
   } finally { await gw.stop() }
 })
+test('配置钉死语言：页面不渲染切换按钮，切换端点 409 且不写 Cookie', async () => {
+  const gw = await startGateway({ locale: 'en' }, true)
+  try {
+    const home = await request(gw.port, 'GET', '/', {
+      headers: { cookie: 'dsh_gw_locale=zh', 'accept-language': 'zh-CN' },
+    })
+    assert.match(home.body, /Sign in - dsh/) // 配置压过 Cookie 与 Accept-Language
+    assert.doesNotMatch(home.body, /id="lang-switch"/) // 不提供点不动的假开关
+    const sw = await request(gw.port, 'POST', '/__gateway/locale?lang=zh')
+    assert.equal(sw.status, 409)
+    assert.match(JSON.parse(sw.body).error, /fixed by server configuration/)
+    assert.equal(sw.headers['set-cookie'], undefined)
+  } finally { await gw.stop() }
+
+  const fresh = await startGateway({ locale: 'zh' }, false)
+  try {
+    const setup = await request(fresh.port, 'GET', '/setup', { headers: { 'accept-language': 'en' } })
+    assert.match(setup.body, /初始化设置 - dsh/)
+    assert.doesNotMatch(setup.body, /id="lang-switch"/)
+  } finally { await fresh.stop() }
+})

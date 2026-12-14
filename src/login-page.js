@@ -10,10 +10,15 @@ function esc(s) {
   return String(s ?? '').replaceAll('&', '&amp;').replaceAll('<', '&lt;').replaceAll('>', '&gt;').replaceAll('"', '&quot;')
 }
 
-export function loginPageHtml(locale = 'zh') {
+export function loginPageHtml(locale = 'zh', { pinned = false } = {}) {
   const L = (k) => esc(t(locale, k))
   const langAttr = locale === 'en' ? 'en' : 'zh-CN'
   const other = locale === 'en' ? 'zh' : 'en'
+  // 服务端配置钉死语言（cfg.locale）时，Cookie 不生效、点切换也不会变：
+  // 不渲染这个入口，避免留下点不动的假开关。
+  const switchButton = pinned
+    ? ''
+    : `<button type="button" class="lang-switch" id="lang-switch" data-locale="${other}">${L('langSwitch')}</button>`
   return `<!doctype html>
 <html lang="${langAttr}">
 <head>
@@ -76,7 +81,7 @@ button:disabled { opacity: 0.5; cursor: default; transform: none; }
 </head>
 <body>
 <main class="card">
-  <button type="button" class="lang-switch" id="lang-switch" data-locale="${other}">${L('langSwitch')}</button>
+  ${switchButton}
   <div class="brand">
     <div class="logo">d</div>
     <div class="brand-name">deepseek <em>harness</em></div>
@@ -98,8 +103,9 @@ const form = document.getElementById('login-form')
 const btn = form.querySelector('button[type=submit]')
 
 // 语言切换：写 dsh_gw_locale Cookie 后整页刷新（服务端按 Cookie 出对应语言）
-document.getElementById('lang-switch').addEventListener('click', async () => {
-  const target = document.getElementById('lang-switch').dataset.locale
+const switcher = document.getElementById('lang-switch') // 钉死语言时不渲染
+if (switcher) switcher.addEventListener('click', async () => {
+  const target = switcher.dataset.locale
   try { await fetch('/__gateway/locale?lang=' + target, { method: 'POST' }) } catch { /* 忽略：reload 仍会按旧语言重绘 */ }
   window.location.reload()
 })
