@@ -140,3 +140,34 @@ test('没有 connection 服务（旧版宿主/测试桩）：完全跳过交换�
     await up.close()
   }
 })
+
+/**
+ * 0.3.0 新路：宿主删掉了 connection.authenticatedUrl，令牌改走
+ * 'webserver/entry-url' 事件收集（官方 dsh-client-remote-connection 的
+ * tokenLoginUrl 同款）。假宿主只经事件给 token（connection 无此方法），
+ * 门卫必须自己收集 entries 并完成同一条交换链。
+ */
+test('0.3.0 新路：经 webserver/entry-url 事件取令牌完成交换（connection 无 authenticatedUrl）', async () => {
+  const up = await startDesktopShapedHost()
+  const entryUrlListener = (baseUrl, entries) => {
+    const u = new URL(baseUrl)
+    u.searchParams.set('token', LAUNCH_TOKEN)
+    entries.push({ label: 'dsh web', url: u.toString(), open: true })
+  }
+  const gw = await startGateway(
+    { targetPort: up.port, listenHost: '127.0.0.1' },
+    true,
+    { webServer: {}, connection: {}, __listeners: { 'webserver/entry-url': [entryUrlListener] } },
+  )
+  try {
+    const jar = cookieOf(await login(gw.port))
+    const home = await request(gw.port, 'GET', '/', { headers: { cookie: jar } })
+    assert.equal(home.status, 303, '应经事件取到令牌并完成交换（宿主回 303）')
+    const setCookie = String(home.headers['set-cookie'] ?? '')
+    assert.match(setCookie, /^dsh-auth-/, '应透传宿主的 dsh-auth-* Set-Cookie')
+    assert.equal(setCookie.includes(LAUNCH_TOKEN), false, '启动令牌绝不得下发给浏览器')
+  } finally {
+    gw.stop()
+    await up.close()
+  }
+})

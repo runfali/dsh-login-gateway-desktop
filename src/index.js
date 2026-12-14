@@ -184,27 +184,51 @@ function normalizeTlsConfig(raw) {
 /**
  * 解析宿主 dsh 的浏览器鉴权参数（0.1.2-alpha.1 起首页与 /api 强制浏览器会话）。
  *
- * 启动令牌由宿主的 connection 服务给出——authenticatedUrl 是它公开声明的
- * 「初始登录 URL」接口，门卫与宿主同进程，取用属正当路径，不碰任何内部字段。
- * 旧版宿主（≤0.1.1）没有这个方法，返回 null 让反代退回原行为，保持向后兼容。
+ * 启动令牌的取法随宿主代际变过，按「能力在不在」分叉（不按版本号）：
+ * - 0.3.0 起：connection 服务不再有 authenticatedUrl 方法；宿主 dsh-web-app
+ *   在启动时以 ctx.emit(webServer, 'webserver/entry-url', baseUrl, entries)
+ *   广播入口表，dsh-host-authentication-token 插件在 entries 里塞进带 token
+ *   的登录 URL（官方 dsh-client-remote-connection 的 tokenLoginUrl 同款取法）。
+ *   门卫向同一事件收集一份 entries，从中摘出与 authority 同源的那条 token。
+ * - 旧路（≤0.2.2）：connection.authenticatedUrl(base) 直接返回带 token 的 URL。
+ * 旧版宿主（≤0.1.1）两者都没有，返回 null 让反代退回原行为。
  *
  * @param {any} ctx cordis 上下文
- * @param {{ targetHost: string, targetPort: number }} cfg
+ * @param {{ targetHost: string }} cfg
+ * @param {number} targetPort
  * @returns {{ cookieName: string, token: string } | null}
  */
 function resolveDshAuth(ctx, cfg, targetPort) {
-  let conn
-  try {
-    conn = typeof ctx?.get === 'function' ? ctx.get('connection') : null
-  } catch {
-    return null // 服务尚未挂载：本次不启用，留给下次请求重试
-  }
-  if (typeof conn?.authenticatedUrl !== 'function') return null
   try {
     // authority 必须与门卫改写后的 Host 逐字一致（宿主按 Host 反查 Cookie 名与签名受众）。
     // targetPort 必须与本次请求的反代目标**同源**（见 resolveTarget），否则 cookie 名反推错。
     const authority = new URL(`http://${cfg.targetHost}:${targetPort}`).host
-    const token = new URL(conn.authenticatedUrl(`http://${authority}`)).searchParams.get('token')
+    const baseUrl = `http://${authority}`
+    // 新路（0.3.0+）：经 entry-url 事件向宿主收集带 token 的登录 URL。
+    // 同源过滤逐字对齐官方 tokenLoginUrl：origin + pathname 一致、且 token 恰一条。
+    let webServer
+    try { webServer = typeof ctx?.get === 'function' ? ctx.get('webServer') : null } catch { webServer = null }
+    if (webServer && typeof ctx?.emit === 'function') {
+      try {
+        const entries = []
+        ctx.emit(webServer, 'webserver/entry-url', baseUrl, entries)
+        const root = new URL(baseUrl)
+        for (const candidate of entries) {
+          try {
+            const url = new URL(candidate?.url)
+            const tokens = url.searchParams.getAll('token')
+            if (url.origin === root.origin && url.pathname === root.pathname && tokens.length === 1 && tokens[0]) {
+              return { cookieName: dshAuthCookieName(authority), token: tokens[0] }
+            }
+          } catch { /* 单条脏 URL 跳过，继续找下一条 */ }
+        }
+      } catch { /* 事件收集失败则回落旧路 */ }
+    }
+    // 旧路（≤0.2.2）：connection.authenticatedUrl 直接拼 token。
+    let conn
+    try { conn = typeof ctx?.get === 'function' ? ctx.get('connection') : null } catch { return null }
+    if (typeof conn?.authenticatedUrl !== 'function') return null
+    const token = new URL(conn.authenticatedUrl(baseUrl)).searchParams.get('token')
     if (!token) return null
     return { cookieName: dshAuthCookieName(authority), token }
   } catch {

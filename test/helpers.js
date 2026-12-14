@@ -49,6 +49,15 @@ export function makeCtx(services = {}) {
         }
         return { info: record('info'), warn: record('warn'), error: record('error'), fatal: record('fatal') }
       },
+      // cordis emit 极简替身：按 _resolve 语义剥 thisArg 与事件名，把其余参数
+      // 原样喂给 listeners[name]；没有则 noop。本插件只用它收集
+      // 'webserver/entry-url' 的 entries 数组（传进来的 webServer 做 thisArg）。
+      emit(...args) {
+        const rest = [...args]
+        const thisArg = (typeof rest[0] === 'object' && rest[0] !== null) || typeof rest[0] === 'function' ? rest.shift() : null
+        const name = rest.shift()
+        for (const cb of services.__listeners?.[name] ?? []) cb.apply(thisArg, rest)
+      },
     },
     logs,
     dispose() {

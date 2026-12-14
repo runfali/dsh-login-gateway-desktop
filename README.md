@@ -275,15 +275,13 @@ profile 配置是**加载期**读取的，改完必须重启桌面端才生效�
 ## 版本兼容
 
 插件在 `package.json` 中声明了 `dsh.engines.dsh` 与 `peerDependencies["@deepseek-ai/dsh"]`
-（均为 `>=0.1.7-alpha.0 <0.1.8 || >=0.2.0-alpha.0 <0.3.0 || >=0.2.1-alpha.0 <0.3.0 || >=0.2.2-alpha.0 <0.3.0`）与 `engines.node`（`^22.19.0 || >=24.0.0`）。
+（均为 `>=0.1.7-alpha.0 <0.1.8 || >=0.2.0-alpha.0 <0.3.0 || >=0.2.1-alpha.0 <0.3.0 || >=0.2.2-alpha.0 <0.3.0 || >=0.3.0-alpha.0 <0.4.0`）与 `engines.node`（`^22.19.0 || >=24.0.0`）。
 
-> **闸只读 `peerDependencies`**：dsh 在安装期（插件管理器 preflight）与启动期（profile
-> preflight）都会用 `peerDependencies` 对运行时版本做兼容校验（`includePrerelease: true`），
-> 不匹配的插件会被拒绝安装或**整个 bundle 不加载**（stderr：`skipping profile bundle`）。
-> 判定函数从不读 `dsh.engines.dsh`——两者必须逐字一致（`test/supply-chain.test.js` 守护）。
-> 宿主侧判定带 `includePrerelease`，而 pnpm 安装期是严格 semver——预发布版必须有**同元组**
-> 预发布下界才被满足，所以 0.1.7-`rc.*`、0.2.0-`rc.*`、0.2.1-`rc.*`、0.2.2-`rc.*` 各有自己的 clause。
-> 上界 `<0.3.0` 让未来的 `0.3.0-*` 必须先验证再放行。
+> **闸的读取顺序（0.2.1-rc.3 起）**：判定函数**有 `engines.dsh` 就只读它**，没有才读
+> `peerDependencies` 里 `@deepseek-ai/dsh*` 的条目——两者都改是为了哪边生效都不输。
+> 判定带 `includePrerelease: true`（纯比较器），而 pnpm 安装期是严格 semver——预发布版必须有**同元组**
+> 预发布下界才被满足，所以 0.1.7-`rc.*`、0.2.0-`rc.*`、0.2.1-`rc.*`、0.2.2-`rc.*`、0.3.0-`rc.*` 各有自己的 clause。
+> 上界 `<0.4.0` 让未来的 `0.4.0-*` 必须先验证再放行（注意纯比较器下 `<0.4.0` 会放行 `0.4.0` 的预发布）。
 
 | dsh 桌面运行时 | 状态 |
 | --- | --- |
@@ -291,7 +289,8 @@ profile 配置是**加载期**读取的，改完必须重启桌面端才生效�
 | `0.1.7-alpha.0` ~ `0.1.7-rc.*` | ✅ 正常工作 |
 | `0.2.0-alpha.0` ~ `0.2.0-rc.*` | ✅ 正常工作 |
 | `0.2.1-alpha.0` ~ `0.2.1-rc.*` | ✅ 正常工作；真机闸放行 + 对真实宿主实测通过（见下） |
-| `0.2.2-alpha.0` ~ `0.2.2-rc.*` | ✅ **当前适配目标**；真机闸 PASS + 契约逐条复核零漂移（见下） |
+| `0.2.2-alpha.0` ~ `0.2.2-rc.*` | ✅ 正常工作；真机闸 PASS + 契约逐条复核零漂移（见下） |
+| `0.3.0-alpha.0` ~ `0.3.0-rc.*` | ✅ **当前适配目标**；真机闸 PASS；令牌取法已按 0.3 的 `entry-url` 事件适配（见下） |
 
 > 契约收窄（2026-09-27）：桌面运行时基线是 0.1.7-rc.2，旧线不再支持。保留 `>=0.1.5-` 段会让
 > pnpm 把 `@deepseek-ai/dsh` 解析到 `0.1.5-rc.3` 并装进本仓 `node_modules`（实测发生过）。
@@ -368,6 +367,42 @@ asar 解包源码逐条复核 + **宿主自带 `evaluatePluginCompatibility` 真
   （engines 正则 + 判定表行 `0.2.2-alpha.0` / `0.2.2-rc.1` / `0.2.2`），并补一条
   **严格模式专用**负例 `0.3.0-alpha.0`（宿主闸模式下它会 PASS，注释已写明）。
   **变异测试**：把两串区间改回旧值 → 3 条守护当场变红，恢复后全绿。
+
+### dsh 0.3.0-rc.1 适配结论（2026-12-14）
+
+对桌面端 `D:\DeepSeek Harness`（`app.asar/dsh/package.json` 的 `version` = **0.3.0-rc.1**，
+`@deepseek-ai/dsh` 同为 `0.3.0-rc.1`，Cordis 4.2.0）做了 asar 源码逐条复核 +
+**宿主自带 `evaluatePluginCompatibility` 真闸实测**。结论：**有一处真断点**（令牌取法），
+其余契约零漂移。
+
+- **判定闸坐标**：0.3.0-rc.1 在 `dsh-app-boot/lib/index.js:7965-8024`
+  （`evaluatePluginCompatibility`）：有 `engines.dsh` 就只用它，否则逐条判
+  `@deepseek-ai/dsh*` peer；`satisfies`（`:7989-7990`）仍带 `{ includePrerelease: true }`。
+  旧区间 `… <0.3.0` 在其下判 `0.3.0-rc.1` 靠预发布侥幸 **PASS**，但 `0.3.0` 正式版
+  与 pnpm 严格模式双双 REJECT——补 `>=0.3.0-alpha.0 <0.4.0` 段消除分叉。
+- **⚠️ 唯一真断点：启动令牌取不到（`connection.authenticatedUrl` 已删除）**。
+  0.3.0 的 `HostConnectionService`（`dsh-client-connection/lib/index.js:359` 起）
+  已无 `authenticatedUrl` 方法；令牌改由 `dsh-host-authentication-token`
+  在 `webserver/entry-url` 事件里塞进 entries（`:1251-1257`，`authenticatedUrl` 现在是
+  该包内部 `BrowserAuth` 的方法）。门卫旧路恒返回 null → 首页导航永不交换 →
+  远端浏览器恒 401。本仓已适配：`resolveDshAuth` 先经
+  `ctx.emit(webServer, 'webserver/entry-url', baseUrl, entries)` 收集 entries，
+  按官方 `tokenLoginUrl` 的同源过滤（origin + pathname 一致、token 恰一条）摘出令牌；
+  旧路 `connection.authenticatedUrl` 保留兜底——按能力分叉，不按版本号分叉。
+- **端口自动发现不变**：`dsh-host-webserver` 仍 `super(ctx, "webServer")`，
+  `port` getter（`:346-348`）仍返回 `listenedPort`。
+- **围栏与 cookie 名不变**：`requestAudience` 在 HTTP 监听器下仍取 `host`
+  （`dsh-host-authentication-token/lib/index.js:76-85`），`cookieName(authority)` 仍是
+  `dsh-auth-` + base64url(sha256)（`:104-105`），303 交换仍在（`:287-314`、`:332-335` 分支）；
+  门卫的「改写三头 + 按 targetPort 反推 cookie 名」照旧成立。
+- **client 侧形状未变**：浏览器端 connection handle 仍是字面量对象（`isLoopback` 可写，
+  由页面 hostname 决定）；`configForms` 服务仍在（`dsh-client-ui-settings`）。
+  `settingsScope` 已不存在，本插件的双名尝试自动跳过，属预期。
+- **测试**：`node --test` **174 例全绿、0 跳过**（新增 `test/token-exchange.test.js` 的
+  0.3 新路用例：connection 无 `authenticatedUrl`、只经事件给令牌时交换仍成功且令牌不下发）；
+  `test/supply-chain.test.js` 新增 0.3.0 段守护 + 判定表行，严格模式负例改为 `0.4.0-alpha.0`。
+  **变异测试**：区间改回旧值 → 守护变红（见提交记录）。
+  活体验收（重启桌面端后经门卫登录打开页面）需重启本机桌面宿主，属交付后验收项，见下。
 
 ## 开发
 

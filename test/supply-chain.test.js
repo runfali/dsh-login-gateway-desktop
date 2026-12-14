@@ -175,6 +175,9 @@ test('engines 必须显式覆盖 0.1.7 / 0.2.0 / 0.2.1 / 0.2.2 预发布段，�
   assert.match(range, />=\s*0\.2\.0-(alpha|beta|rc)\.\d+/, 'engines 需显式包含 0.2.0 预发布下界')
   assert.match(range, />=\s*0\.2\.1-(alpha|beta|rc)\.\d+/, 'engines 需显式包含 0.2.1 预发布下界')
   assert.match(range, />=\s*0\.2\.2-(alpha|beta|rc)\.\d+/, 'engines 需显式包含 0.2.2 预发布下界')
+  // 0.3.0 段（2026-12-14 补）：桌面运行时已到 0.3.0-rc.1；0.2 线的 <0.3.0 上界在
+  // 宿主闸纯比较器下仍放行其预发布，但 pnpm 严格模式会拒、且 0.3.0 正式版双双被拒。
+  assert.match(range, />=\s*0\.3\.0-(alpha|beta|rc)\.\d+/, 'engines 需显式包含 0.3.0 预发布下界')
   // 契约收窄（2026-09-27）：桌面运行时基线是 0.1.7-rc.2，旧线（0.1.5/0.1.2）不再支持。
   // 保留 0.1.5 段会让 pnpm 把 @deepseek-ai/dsh 解析到 0.1.5-rc.3（实测 lockfile 钉死，
   // 装进本仓 node_modules 的就是错的版本）。
@@ -187,7 +190,7 @@ test('engines 必须显式覆盖 0.1.7 / 0.2.0 / 0.2.1 / 0.2.2 预发布段，�
   )
 })
 
-test('dsh 的 peer 兼容判定：本插件必须被桌面运行时 0.2.2-rc.1 接受', () => {
+test('dsh 的 peer 兼容判定：本插件必须被桌面运行时 0.3.0-rc.1 接受', () => {
   // 审计第四轮补测（2026-09-29，dsh 0.2.0-rc.1 适配轮）。延续上一轮把「未验证项」
   // 变成可执行守护的做法。
   //
@@ -267,11 +270,13 @@ test('dsh 的 peer 兼容判定：本插件必须被桌面运行时 0.2.2-rc.1 �
   const range = pkg.peerDependencies['@deepseek-ai/dsh']
   assert.ok(typeof range === 'string' && range.length > 0, '必须声明 peerDependencies["@deepseek-ai/dsh"]')
 
-  // 桌面客户端当前捆的运行时（app.asar 内 dsh/package.json 的 version，实测 0.2.2-rc.1）
-  assert.ok(satisfies('0.2.2-rc.1', range), `桌面运行时 0.2.2-rc.1 不被区间「${range}」覆盖，安装会被拒`)
+  // 桌面客户端当前捆的运行时（app.asar 内 dsh/package.json 的 version，实测 0.3.0-rc.1）
+  assert.ok(satisfies('0.3.0-rc.1', range), `桌面运行时 0.3.0-rc.1 不被区间「${range}」覆盖，安装会被拒`)
+  assert.ok(satisfies('0.3.0-alpha.0', range), `dsh 0.3.0-alpha.0 不被区间「${range}」覆盖`)
+  assert.ok(satisfies('0.2.2-rc.1', range), `dsh 0.2.2-rc.1 不被区间「${range}」覆盖`)
   assert.ok(satisfies('0.2.2-alpha.0', range), `dsh 0.2.2-alpha.0 不被区间「${range}」覆盖`)
   // 0.2 线其它预发布与正式版也必须在区间内（版本漂移时不至于突然失配）
-  for (const rt of ['0.2.2', '0.2.1-rc.2', '0.2.1-alpha.1', '0.2.1', '0.2.0-rc.2', '0.2.0-alpha.0', '0.2.0', '0.2.3']) {
+  for (const rt of ['0.3.0', '0.2.2', '0.2.1-rc.2', '0.2.1-alpha.1', '0.2.1', '0.2.0-rc.2', '0.2.0-alpha.0', '0.2.0', '0.2.3']) {
     assert.ok(satisfies(rt, range), `dsh ${rt} 不被区间「${range}」覆盖`)
   }
   // 旧基线（0.1.7 线）不能因这次放宽而丢失
@@ -283,12 +288,11 @@ test('dsh 的 peer 兼容判定：本插件必须被桌面运行时 0.2.2-rc.1 �
   for (const rt of ['0.1.5-rc.3', '0.1.5-rc.1', '0.1.6-alpha.2', '0.1.2-alpha.3']) {
     assert.equal(satisfies(rt, range), false, `dsh ${rt} 已不在支持范围，必须被判为不兼容`)
   }
-  // 反向断言：区间必须真的排掉不支持的大版本，否则等于没声明
-  assert.equal(satisfies('0.3.0', range), false, '0.3.0 必须被判为不兼容')
-  // 本条只在**严格模式**下成立：宿主闸带 includePrerelease，纯比较器下
-  // 0.3.0-alpha.0 < 0.3.0 会被放行。加它是为了盯住 pnpm 安装期（严格）——
-  // 若将来有人把上界改成 <0.3.0-0，这里会变红，提醒同步改文档里的语义说明。
-  assert.equal(satisfies('0.3.0-alpha.0', range), false, '严格模式下 0.3.0-alpha.0 必须被拒（宿主闸模式会放行，见注释）')
+  // 反向断言：区间必须真的排掉不支持的大版本，否则等于没声明。
+  // 0.3.0 已进入支持范围（2026-12-14 适配轮），上界移到 <0.4.0；
+  // 对应的严格模式预发布负例改为下一大线 0.4.0-alpha.0（宿主闸模式下会被放行）。
+  assert.equal(satisfies('0.4.0', range), false, '0.4.0 必须被判为不兼容')
+  assert.equal(satisfies('0.4.0-alpha.0', range), false, '严格模式下 0.4.0-alpha.0 必须被拒（宿主闸模式会放行，见注释）')
   assert.equal(satisfies('0.1.8', range), false, '0.1.8 必须被判为不兼容（未验证不提前放行）')
   assert.equal(satisfies('0.1.1', range), false, '0.1.1 必须被判为不兼容')
 })
