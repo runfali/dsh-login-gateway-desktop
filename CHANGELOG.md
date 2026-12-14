@@ -12,6 +12,7 @@
 - **国际化**：登录页、初始化页、API 错误文案、页面内注入的改密/退出悬浮栏全部支持中文/英文，默认中文；语言判定优先级为「服务端 `locale` 配置 → `dsh_gw_locale` Cookie → `Accept-Language` → 中文」，页面右上角可切换（`POST /__gateway/locale` 只写 Cookie，不碰会话）。
 - **修复（P1）**：注入悬浮栏的 12 处文案误用了 Node 侧闭包 `L`，浏览器执行时抛 `ReferenceError: L is not defined`，导致整个悬浮栏不挂载。现改为服务端按 locale 插值，并新增在 `vm` + DOM 桩中**真实执行**注入脚本的回归测试。
 - **修复（P2）**：服务端把语言钉死（配置了 `locale`）时，页面仍显示语言切换按钮但点了无效。现在钉死时不渲染按钮，切换端点返回 `409` 而不是静默空操作。
+- **发布形态**：包名改为 `@runfa.li/dsh-login-gateway-desktop`（scope 即 npm 账号）；挂载层 `name` 与 client bundle 的注册 id 同步改成全名，预发布版本在 npm 上打 `next` 标签。
 - 全量 `node --test`：185 通过 / 0 失败。
 
 ## 0.2.2-rc.1 — 2026-11-06

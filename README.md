@@ -68,7 +68,7 @@ error: profile "desktop" is managed exclusively by the Electron application
 # 2) 在桌面 profile 里把本仓库装成 link
 cd $env:USERPROFILE\.dsh\profiles\desktop
 pnpm add "link:D:/DSH/dsh-login-gateway-desktop"
-# 3) 编辑 package.json，把 dsh-login-gateway-desktop 追加到 dsh.profile.bundles 末尾
+# 3) 编辑 package.json，把 @runfa.li/dsh-login-gateway-desktop 追加到 dsh.profile.bundles 末尾
 # 4) 重启 dsh Desktop
 ```
 
@@ -80,12 +80,12 @@ pnpm add "link:D:/DSH/dsh-login-gateway-desktop"
 
 ### 从 npm 安装
 
-本包在 npm 上的名字就是 `dsh-login-gateway-desktop`（未加 scope）；预发布版本（`-rc`）打在 `next` 标签上，
+本包在 npm 上的名字是 `@runfa.li/dsh-login-gateway-desktop`（scope 即 npm 账号 `runfa.li`）；预发布版本（`-rc`）打在 `next` 标签上，
 `latest` 留给首个稳定版——所以现在要装的话得带上标签：
 
 ```
 # 桌面端：应用内 插件 页 → 安装 → 填包名
-dsh-login-gateway-desktop@next
+@runfa.li/dsh-login-gateway-desktop@next
 ```
 
 插件页走的是与应用同一套 Plugin Manager（同「方式 A」），会把包名写进 `~/.dsh/profiles/desktop/package.json`。
@@ -452,8 +452,8 @@ registry 状态码判断这个版本是否已存在，不存在才 `npm publish`
 
 | 版本形态 | dist-tag | 装法 |
 |---|---|---|
-| `0.3.0-rc.1`（含 `-`，预发布） | `next` | `dsh-login-gateway-desktop@next` |
-| `0.3.0`（稳定） | `latest` | `dsh-login-gateway-desktop` |
+| `0.3.0-rc.1`（含 `-`，预发布） | `next` | `@runfa.li/dsh-login-gateway-desktop@next` |
+| `0.3.0`（稳定） | `latest` | `@runfa.li/dsh-login-gateway-desktop` |
 
 首次发布或本地手工发布：
 

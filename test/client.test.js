@@ -30,7 +30,7 @@ async function loadClientBundle() {
     globalThis.window = prevWindow
   }
   assert.ok(registration, 'client bundle 必须调用 window.__ModuleLoader__.load 注册自己')
-  assert.equal(registration.id, 'dsh-login-gateway-desktop', '注册 id 必须等于包名')
+  assert.equal(registration.id, '@runfa.li/dsh-login-gateway-desktop', '注册 id 必须等于包名（含 scope）')
   return registration.factory(() => {
     throw new Error('本 bundle 不应 require 任何外部模块')
   })

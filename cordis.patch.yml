@@ -17,7 +17,7 @@
 # 拿一次性令牌，访问 /setup 创建管理员账号。
 - insert:
     - id: login-gateway
-      name: 'dsh-login-gateway-desktop'
+      name: '@runfa.li/dsh-login-gateway-desktop'
       config:
         listenHost: '0.0.0.0'
         listenPort: 3082

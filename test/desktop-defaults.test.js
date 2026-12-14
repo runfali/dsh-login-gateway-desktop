@@ -59,6 +59,6 @@ test('随包挂载层声明的端口与代码默认值一致（防两处漂移�
 })
 
 test('包名与仓库名是桌面端分支，不得与 web 端同名', () => {
-  assert.equal(pkg.name, 'dsh-login-gateway-desktop')
+  assert.equal(pkg.name, '@runfa.li/dsh-login-gateway-desktop')
   assert.match(pkg.repository.url, /dsh-login-gateway-desktop/)
 })
