@@ -16,6 +16,7 @@
 import http from 'node:http'
 import { createHash } from 'node:crypto'
 import zlib from 'node:zlib'
+import { t } from './i18n.js'
 
 /** HTTP hop-by-hop 头（逐跳头不能透传）。 */
 const HOP_BY_HOP = new Set([
@@ -152,7 +153,9 @@ const POLYFILL_TAG = '<script>(function(){if(typeof crypto!==\'undefined\'&&type
  *   成功后服务端吊销其余会话，本会话保留。
  * 全部 DOM API 构建，不碰 dsh 自身节点；样式与登录页同风格。
  */
-const LOGOUT_BUTTON_TAG = `<script>
+function logoutButtonTag(locale = 'zh') {
+  const L = (k) => t(locale, k)
+  return `<script>
 (function(){
   var css = 'padding:6px 14px;font-size:13px;color:#fff;background:rgba(15,16,17,0.8);border:1px solid #2a2c33;border-radius:8px;cursor:pointer;transition:background 0.2s;'
   var openDialog = function(){
@@ -162,23 +165,23 @@ const LOGOUT_BUTTON_TAG = `<script>
     overlay.style.cssText = 'position:fixed;inset:0;z-index:2147483647;background:rgba(1,1,2,0.72);display:flex;align-items:center;justify-content:center;'
     var card = document.createElement('div')
     card.style.cssText = 'width:min(92vw,360px);background:#141516;border:1px solid #2a2c33;border-radius:12px;padding:24px;font-size:13px;color:#f7f8f8;font-family:-apple-system,BlinkMacSystemFont,"Segoe UI","PingFang SC",sans-serif;'
-    var title = document.createElement('div'); title.textContent = '修改密码'; title.style.cssText='font-size:15px;margin-bottom:14px;'
+    var title = document.createElement('div'); title.textContent = JSON.stringify(L('injChangePassword')); title.style.cssText='font-size:15px;margin-bottom:14px;'
     card.appendChild(title)
-    var fields = [['当前密码','old-password'],['新密码（至少8位）','new-password'],['确认新密码','new-password2']]
+    var fields = [[JSON.stringify(L('injCurrentPassword')),'old-password',JSON.stringify(L('injCurrentPassword'))],[JSON.stringify(L('injNewPassword')),'new-password',JSON.stringify(L('injNewPassword'))],[JSON.stringify(L('injConfirmNewPassword')),'new-password2',JSON.stringify(L('injConfirmNewPassword'))]]
     var inputs = []
     fields.forEach(function(f){
       var label = document.createElement('div'); label.textContent = f[0]; label.style.cssText='margin:10px 0 6px;color:#d0d6e0;'
       var input = document.createElement('input')
-      input.type = 'password'; input.placeholder = '请输入' + f[0]
+      input.type = 'password'; input.placeholder = f[2]
       input.style.cssText = 'width:100%;box-sizing:border-box;padding:9px 11px;font-size:13px;color:#f7f8f8;background:#010102;border:1px solid #2a2c33;border-radius:8px;outline:none;'
       input.dataset.field = f[1]
       label.appendChild(input); card.appendChild(label); inputs.push(input)
     })
     var msg = document.createElement('div'); msg.style.cssText='min-height:16px;margin-top:10px;color:#ff6363;font-size:12px;'; msg.setAttribute('role','alert')
     var row = document.createElement('div'); row.style.cssText='display:flex;gap:8px;margin-top:12px;'
-    var cancel = document.createElement('button'); cancel.textContent='取消'
+    var cancel = document.createElement('button'); cancel.textContent=JSON.stringify(L('injCancel'))
     cancel.style.cssText = css + 'flex:1;background:#1c1e22;'
-    var submit = document.createElement('button'); submit.textContent='确认修改'
+    var submit = document.createElement('button'); submit.textContent=JSON.stringify(L('injConfirmChange'))
     submit.style.cssText = css + 'flex:1;background:#3d5af0;border-color:#3d5af0;'
     row.appendChild(cancel); row.appendChild(submit); card.appendChild(row); card.appendChild(msg)
     overlay.appendChild(card); document.body.appendChild(overlay)
@@ -189,8 +192,8 @@ const LOGOUT_BUTTON_TAG = `<script>
       msg.textContent = ''
       var v = {}
       inputs.forEach(function(i){ v[i.dataset.field] = i.value })
-      if (!v['old-password'] || !v['new-password']) { msg.textContent = '请填写完整'; return }
-      if (v['new-password'] !== v['new-password2']) { msg.textContent = '两次输入的新密码不一致'; return }
+      if (!v['old-password'] || !v['new-password']) { msg.textContent = JSON.stringify(L('injFillAll')); return }
+      if (v['new-password'] !== v['new-password2']) { msg.textContent = JSON.stringify(L('injMismatch')); return }
       submit.disabled = true
       fetch('/change-password', {
         method: 'POST',
@@ -200,15 +203,15 @@ const LOGOUT_BUTTON_TAG = `<script>
         submit.disabled = false
         if (data && data.ok) {
           msg.style.color = '#7ee787'
-          msg.textContent = '修改成功' + (data.revoked ? ('，已下线其他会话 ' + data.revoked + ' 个') : '')
+          msg.textContent = JSON.stringify(L('injChanged')) + (data.revoked ? JSON.stringify(L('injRevokedOthers')) : '')
           setTimeout(close, 1500)
         } else {
-          msg.textContent = (data && data.error) || '修改失败，请重试'
+          msg.textContent = (data && data.error) || JSON.stringify(L('injFailed'))
         }
-      }).catch(function(){ submit.disabled = false; msg.textContent = '网络错误，请重试' })
+      }).catch(function(){ submit.disabled = false; msg.textContent = JSON.stringify(L('injNetworkError')) })
     }
   }
-  var mount = function(){
+  var mount = function(){ /* locale strings injected below via placeholders */
     var bar = document.createElement('div')
     bar.id = 'dsh-gw-bar'
     bar.style.cssText = 'position:fixed;right:16px;bottom:16px;z-index:2147483647;display:flex;gap:8px;'
@@ -219,11 +222,11 @@ const LOGOUT_BUTTON_TAG = `<script>
       b.onmouseleave = function(){ b.style.background = 'rgba(15,16,17,0.8)' }
       return b
     }
-    var pw = mkBtn('dsh-gw-changepw-btn', '改密')
+    var pw = mkBtn('dsh-gw-changepw-btn', JSON.stringify(L('injChangePw')))
     pw.onclick = openDialog
-    var logout = mkBtn('dsh-gw-logout-btn', '退出')
+    var logout = mkBtn('dsh-gw-logout-btn', JSON.stringify(L('injLogout')))
     logout.onclick = function(){
-      if (!confirm('确定退出登录吗？')) return
+      if (!confirm(JSON.stringify(L('injConfirmLogout')))) return
       fetch('/logout', { method: 'POST' }).finally(function(){ window.location.href = '/' })
     }
     bar.appendChild(pw); bar.appendChild(logout)
@@ -233,6 +236,7 @@ const LOGOUT_BUTTON_TAG = `<script>
   else document.addEventListener('DOMContentLoaded', mount)
 })();
 </script>`
+}
 
 /**
  * 客户端 loopback 信任补丁：经门卫反代访问时，浏览器地址栏的 hostname 不是
@@ -328,7 +332,8 @@ const SETTINGS_DOWNLOAD_TAG = `<script>
   }, true)
 })();
 </script>`
-const INJECT_TAGS = POLYFILL_TAG + LOGOUT_BUTTON_TAG
+
+function injectTagsFor(locale = 'zh') { return POLYFILL_TAG + logoutButtonTag(locale) }
 
 /**
  * 注入脚本：时机敏感的补丁（loopback 信任）插到 <head> 开标签后，保证先于任何
@@ -353,7 +358,8 @@ const HEAD_OPEN = /<head(\s[^>]*)?>/i
 const HEAD_CLOSE = /<\/head\s*>/i
 const BODY_CLOSE = /<\/body\s*>/i
 
-function injectTags(html, extraTags = '') {
+function injectTags(html, extraTags = '', locale = 'zh') {
+  const INJECT_TAGS = injectTagsFor(locale)
   const tail = INJECT_TAGS + extraTags
   if (extraTags) {
     let out = insertAfter(html, HEAD_OPEN, extraTags)
@@ -379,13 +385,13 @@ function injectTags(html, extraTags = '') {
  * @param {import('node:http').ServerResponse} res
  * @param {number} [proxyTimeoutMs] 上游响应头等待超时（毫秒），默认 60000
  * @param {number} [streamIdleTimeoutMs] 响应流空闲超时（毫秒），默认 30 分钟
- * @param {{ clientLoopbackTrust?: boolean, settingsDownload?: boolean, trustProxy?: boolean, dshAuth?: {cookieName: string, token: string}|null }} [injectOpts]
+ * @param {{ clientLoopbackTrust?: boolean, settingsDownload?: boolean, trustProxy?: boolean, dshAuth?: {cookieName: string, token: string}|null, locale?: string }} [injectOpts]
  *   HTML 注入与宿主鉴权开关：clientLoopbackTrust 注入客户端 loopback 信任补丁
  *   （恢复设置持久化），默认 true；settingsDownload 无桌面环境时注入设置文件下载兜底，
  *   默认 false；dshAuth 为 null（旧版宿主或未挂载 connection 服务）时完全跳过鉴权适配。
  */
 export function proxyRequest(req, res, targetHost, targetPort, proxyTimeoutMs = 60_000, streamIdleTimeoutMs = 30 * 60_000, injectOpts = {}) {
-  const { clientLoopbackTrust = true, settingsDownload = false, trustProxy = false, dshAuth = null } = injectOpts
+  const { clientLoopbackTrust = true, settingsDownload = false, trustProxy = false, dshAuth = null, locale = 'zh' } = injectOpts
   const headers = rewriteHeaders(req.headers, targetHost, targetPort, { trustProxy })
 
   // 浏览器只见过门卫地址，拿不到宿主打印在终端里的一次性启动令牌。
@@ -512,7 +518,7 @@ export function proxyRequest(req, res, targetHost, targetPort, proxyTimeoutMs = 
           const extraTags = injectable
             ? (clientLoopbackTrust ? LOOPBACK_PATCH_TAG : '') + (settingsDownload ? SETTINGS_DOWNLOAD_TAG : '')
             : ''
-          const injected = injectable ? injectTags(html, extraTags) : html
+          const injected = injectable ? injectTags(html, extraTags, locale) : html
           delete outHeaders['content-length']
           res.writeHead(upRes.statusCode ?? 502, outHeaders)
           res.end(isHeadRequest ? undefined : injected)

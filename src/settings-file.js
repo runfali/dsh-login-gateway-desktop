@@ -11,6 +11,7 @@
 import { readFileSync } from 'node:fs'
 import os from 'node:os'
 import path from 'node:path'
+import { t } from './i18n.js'
 
 /** dsh 设置文件默认位置（与 dsh 的 dshHome 默认一致：<home>/.dsh/settings.yaml）。 */
 export function defaultSettingsFilePath() {
@@ -22,17 +23,18 @@ export function defaultSettingsFilePath() {
  * 文件较小（KB 级），一次性读取；在文件头部追加两行注释注明路径与来源，
  * 仍为合法 YAML。
  * @param {string} filePath 设置文件绝对路径
+ * @param {string} [locale='zh'] 响应语言（默认中文）
  * @returns {{ ok: boolean, status: number, headers: Record<string,string>, body?: Buffer, reason?: string }}
  */
-export function settingsFilePayload(filePath) {
+export function settingsFilePayload(filePath, locale = 'zh') {
   let raw
   try {
     raw = readFileSync(filePath)
   } catch (err) {
     // 对外错误文案不带绝对路径/系统错误原文（避免泄漏服务器目录结构）；
     // 细节由调用方记进日志。
-    if (err.code === 'ENOENT') return { ok: false, status: 404, reason: '配置文件不存在', detail: filePath }
-    return { ok: false, status: 500, reason: '读取配置文件失败', detail: `${filePath}: ${err?.message ?? err}` }
+    if (err.code === 'ENOENT') return { ok: false, status: 404, reason: t(locale, 'settingsFileMissing'), detail: filePath }
+    return { ok: false, status: 500, reason: t(locale, 'settingsFileReadFailed'), detail: `${filePath}: ${err?.message ?? err}` }
   }
   const header = Buffer.from(`# dsh settings file: ${filePath}\n# via dsh-login-gateway-desktop (browser download)\n\n`, 'utf8')
   return {

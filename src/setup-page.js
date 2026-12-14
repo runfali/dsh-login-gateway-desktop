@@ -2,13 +2,25 @@
  * dsh-login-gateway-desktop 首次启动引导页（DeepSeek 品牌蓝方案，与登录页同风格，单文件内联 CSS/JS）。
  * 字段：一次性令牌、用户名、密码、确认密码；fetch POST /setup，
  * 成功跳转 /（登录页），失败在页内显示服务端错误。
+ * 双语：locale 由服务端按 resolveLocale 解析后传入（默认 zh）；右上角语言切换经
+ * /__gateway/locale 端点写 dsh_gw_locale Cookie 后整页刷新。
  */
-export const setupPageHtml = `<!doctype html>
-<html lang="zh-CN">
+import { t } from './i18n.js'
+
+function esc(s) {
+  return String(s ?? '').replaceAll('&', '&amp;').replaceAll('<', '&lt;').replaceAll('>', '&gt;').replaceAll('"', '&quot;')
+}
+
+export function setupPageHtml(locale = 'zh') {
+  const L = (k) => esc(t(locale, k))
+  const langAttr = locale === 'en' ? 'en' : 'zh-CN'
+  const other = locale === 'en' ? 'zh' : 'en'
+  return `<!doctype html>
+<html lang="${langAttr}">
 <head>
 <meta charset="utf-8">
 <meta name="viewport" content="width=device-width, initial-scale=1">
-<title>初始化设置 - dsh</title>
+<title>${L('titleSetup')}</title>
 <style>
 :root { color-scheme: dark; }
 * { box-sizing: border-box; }
@@ -25,7 +37,14 @@ body {
   width: min(92vw, 400px); background: rgba(15, 16, 17, 0.94);
   border: 1px solid rgba(77, 107, 254, 0.25); border-radius: 16px; padding: 44px 38px 38px;
   backdrop-filter: blur(12px); box-shadow: 0 24px 80px rgba(0,0,0,0.55), 0 0 0 1px rgba(255,255,255,0.02) inset;
+  position: relative;
 }
+.lang-switch {
+  position: absolute; top: 14px; right: 16px; padding: 4px 12px; font-size: 12px;
+  color: #8a8f98; background: transparent; border: 1px solid #2a2c33; border-radius: 999px;
+  width: auto; margin-top: 0; letter-spacing: 0; text-indent: 0; box-shadow: none; cursor: pointer;
+}
+.lang-switch:hover { color: #f7f8f8; border-color: #4D6BFE; transform: none; }
 .brand { display: flex; align-items: center; gap: 10px; margin-bottom: 6px; }
 .logo {
   width: 34px; height: 34px; border-radius: 9px; display: flex; align-items: center; justify-content: center;
@@ -58,31 +77,39 @@ button:disabled { opacity: 0.5; cursor: default; transform: none; }
 </head>
 <body>
 <main class="card">
+  <button type="button" class="lang-switch" id="lang-switch" data-locale="${other}">${L('langSwitch')}</button>
   <div class="brand">
     <div class="logo">d</div>
     <div class="brand-name">deepseek <em>harness</em></div>
   </div>
-  <p class="sub">首次使用请先创建管理员账号。一次性令牌显示在启动日志中，请先登录服务器查看。</p>
+  <p class="sub">${L('subSetup')}</p>
   <form id="setup-form" autocomplete="off">
-    <label>一次性令牌
-      <input id="token" name="token" placeholder="请输入一次性令牌" autocomplete="off" required>
+    <label>${L('setupToken')}
+      <input id="token" name="token" placeholder="${L('setupTokenPlaceholder')}" autocomplete="off" required>
     </label>
-    <label>用户名
-      <input id="username" name="username" placeholder="请输入用户名" autocomplete="off" maxlength="64" required>
+    <label>${L('username')}
+      <input id="username" name="username" placeholder="${L('usernamePlaceholder')}" autocomplete="off" maxlength="64" required>
     </label>
-    <label>密码（至少 8 位）
-      <input id="password" name="password" type="password" placeholder="请输入密码" autocomplete="new-password" required>
+    <label>${L('passwordMin8')}
+      <input id="password" name="password" type="password" placeholder="${L('passwordPlaceholder')}" autocomplete="new-password" required>
     </label>
-    <label>确认密码
-      <input id="password2" name="password2" type="password" placeholder="请再次输入密码" autocomplete="new-password" required>
+    <label>${L('confirmPassword')}
+      <input id="password2" name="password2" type="password" placeholder="${L('confirmPasswordPlaceholder')}" autocomplete="new-password" required>
     </label>
-    <button type="submit">完成设置</button>
+    <button type="submit">${L('setupButton')}</button>
   </form>
-  <p class="foot">DeepSeek Harness · 一切皆插件</p>
+  <p class="foot">${L('foot')}</p>
 </main>
 <script>
 const form = document.getElementById('setup-form')
-const btn = form.querySelector('button')
+const btn = form.querySelector('button[type=submit]')
+
+// 语言切换：写 dsh_gw_locale Cookie 后整页刷新（服务端按 Cookie 出对应语言）
+document.getElementById('lang-switch').addEventListener('click', async () => {
+  const target = document.getElementById('lang-switch').dataset.locale
+  try { await fetch('/__gateway/locale?lang=' + target, { method: 'POST' }) } catch { /* 忽略：reload 仍会按旧语言重绘 */ }
+  window.location.reload()
+})
 
 // error 占位不写死在 HTML：出错时才动态创建 p#error.error[role=alert] 插入表单后
 function showError(msg) {
@@ -117,9 +144,9 @@ form.addEventListener('submit', async (e) => {
     })
     const data = await res.json().catch(() => ({}))
     if (res.ok && data.ok) window.location.href = '/'
-    else showError(data.error || '设置失败，请重试')
+    else showError(data.error || ${JSON.stringify(t(locale, 'setupFailedFallback'))})
   } catch {
-    showError('网络错误，请重试')
+    showError(${JSON.stringify(t(locale, 'networkError'))})
   } finally {
     btn.disabled = false
   }
@@ -127,3 +154,4 @@ form.addEventListener('submit', async (e) => {
 </script>
 </body>
 </html>`
+}

@@ -162,27 +162,28 @@ const WEAK_PASSWORDS = new Set([
 ])
 
 /**
- * 用户名字符集检查：返回 null=通过；字符串=拒绝原因。
+ * 用户名字符集检查：返回 null=通过；字符串=拒绝原因的 i18n 消息 key
+ *（调用方以 t(locale,key) 翻译，见 src/i18n.js）。
  * 允许中英文、数字与 . _ - @ +，其余（空白、控制字符、标点）一律拒绝。
  */
 export function checkUsername(username) {
   const u = String(username ?? '')
-  if (u !== u.trim()) return '用户名首尾不能有空格'
-  if (/\s/.test(u)) return '用户名不能包含空白字符'
-  if (/[\u0000-\u001f\u007f-\u009f]/.test(u)) return '用户名不能包含控制字符'
-  if (!/^[\p{L}\p{N}._@+-]+$/u.test(u)) return '用户名只能包含中英文、数字与 . _ - @ +'
+  if (u !== u.trim()) return 'usernameTrim'
+  if (/\s/.test(u)) return 'usernameWhitespace'
+  if (/[\u0000-\u001f\u007f-\u009f]/.test(u)) return 'usernameControl'
+  if (!/^[\p{L}\p{N}._@+-]+$/u.test(u)) return 'usernameChars'
   return null
 }
 
 /**
- * 新密码强度检查：返回 null=通过；字符串=拒绝原因。
+ * 新密码强度检查：返回 null=通过；字符串=拒绝原因的 i18n 消息 key。
  * 规则：≥8 位（调用方已查）、非黑名单、非纯数字、非单一字符重复。
  */
 export function checkNewPassword(password) {
   const p = String(password ?? '')
-  if (WEAK_PASSWORDS.has(p.toLowerCase())) return '密码过于常见，容易被字典爆破，请更换'
-  if (/^\d{8,}$/.test(p)) return '密码不能是纯数字'
-  if (/^(.)\1{7,}$/u.test(p)) return '密码不能由同一字符重复组成'
+  if (WEAK_PASSWORDS.has(p.toLowerCase())) return 'passwordCommon'
+  if (/^\d{8,}$/.test(p)) return 'passwordNumeric'
+  if (/^(.)\1{7,}$/u.test(p)) return 'passwordRepeated'
   return null
 }
 

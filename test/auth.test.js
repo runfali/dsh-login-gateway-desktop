@@ -6,6 +6,7 @@ import test from 'node:test'
 import assert from 'node:assert/strict'
 
 import { hashPassword, verifyPassword, verifyPasswordAsync, fakeVerifyAsync, safeEqualStr, checkNewPassword, GlobalAuthThrottle, SessionStore, LoginLimiter } from '../src/auth.js'
+import { t } from '../src/i18n.js'
 
 const sleep = (ms) => new Promise((r) => setTimeout(r, ms))
 
@@ -135,10 +136,14 @@ test('GlobalAuthThrottle 窗口计数与重置', () => {
 })
 
 test('checkNewPassword 拦截黑名单/纯数字/重复字符，放行正常密码', () => {
-  assert.match(checkNewPassword('password123'), /常见/)
-  assert.match(checkNewPassword('12345678'), /常见|纯数字/) // 同时命中黑名单与纯数字，任一拒绝即可
-  assert.match(checkNewPassword('98765432'), /纯数字/)
-  assert.match(checkNewPassword('aaaaaaaa'), /重复/)
+  // 校验器返回 i18n 消息 key（调用方 t(locale,key) 翻译）；以下同时断言 key 与中文译文
+  assert.equal(checkNewPassword('password123'), 'passwordCommon')
+  assert.match(t('zh', checkNewPassword('password123')), /常见/)
+  assert.ok(['passwordCommon', 'passwordNumeric'].includes(checkNewPassword('12345678'))) // 同时命中黑名单与纯数字，任一拒绝即可
+  assert.equal(checkNewPassword('98765432'), 'passwordNumeric')
+  assert.match(t('zh', checkNewPassword('98765432')), /纯数字/)
+  assert.equal(checkNewPassword('aaaaaaaa'), 'passwordRepeated')
+  assert.match(t('zh', checkNewPassword('aaaaaaaa')), /重复/)
   assert.equal(checkNewPassword('Str0ng!Pass9'), null)
   assert.equal(checkNewPassword('正确的中文密码九个字'), null)
 })

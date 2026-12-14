@@ -207,6 +207,23 @@ profile 配置是**加载期**读取的，改完必须重启桌面端才生效�
 
 ---
 
+## 界面语言（中文 / 英文）
+
+门卫**自产**的界面与文案都是中英双语：登录页、初始化页、错误提示（登录失败、锁定、密码校验……）、
+以及注入到 dsh 页面里的「改密 / 退出」悬浮栏。**默认中文。**
+
+判定优先级（高 → 低）：
+
+1. 配置项 `locale` 钉死（`zh` / `en`）——写了就完全不随浏览器变；
+2. 用户手动切换：登录页 / 初始化页右上角的语言按钮，选择写进 Cookie `dsh_gw_locale`（一年有效，未登录也可用）；
+3. 浏览器 `Accept-Language`；
+4. 兜底 `zh`。
+
+切换动作是 `POST /__gateway/locale?lang=zh|en`：只写 Cookie、不碰会话，非法 `lang` 返回 400。
+dsh 自身的界面语言不归门卫管——门卫只翻译它自己产出的那部分文字。
+
+---
+
 ## 配置项
 
 随包挂载层（`cordis.patch.yml`）只给默认值。要改就在桌面 profile 的用户层覆盖：
@@ -241,6 +258,7 @@ profile 配置是**加载期**读取的，改完必须重启桌面端才生效�
 | `settingsFileDownload` | `true` | 暴露 `/__gateway/settings.yaml` 下载路由 |
 | `trustProxy` | `false` | 前置反代时置 true 才信 `X-Forwarded-For` |
 | `tls` | 无 | 自带 HTTPS：`{ enabled: true, certPath, keyPath }`。启用后自动开 `secureCookie`（Cookie 带 Secure）并下发 HSTS；证书读不到会**显式启动失败**（fail-fast），不会静默退回明文 |
+| `locale` | *自动* | 界面语言：`zh` / `en` 钉死；不写 = 按 Cookie → `Accept-Language` → 中文 自动判定（见「界面语言（中文 / 英文）」） |
 
 ---
 

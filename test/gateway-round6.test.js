@@ -6,18 +6,24 @@ import test from 'node:test'
 import assert from 'node:assert/strict'
 
 import { checkUsername, verifyPasswordAsync, hashPassword } from '../src/auth.js'
+import { t } from '../src/i18n.js'
 import { startGateway, request } from './helpers.js'
 
 test('checkUsername：放行中英文/数字/._-@+，拒绝空白、控制字符与其它标点', () => {
   assert.equal(checkUsername('admin'), null)
   assert.equal(checkUsername('张伟'), null)
   assert.equal(checkUsername('user.name-1_2@example+tag'), null)
-  assert.match(checkUsername(' user'), /首尾/)
-  assert.match(checkUsername('user name'), /空白/)
-  assert.match(checkUsername('user\tname'), /空白/)
-  assert.match(checkUsername('user\u0000name'), /控制字符/)
-  assert.match(checkUsername('user!name'), /只能包含/)
-  assert.match(checkUsername('user/../name'), /只能包含/)
+  // 校验器返回 i18n 消息 key；同时断言 key 与中文译文（调用方以 t(locale,key) 翻译）
+  assert.equal(checkUsername(' user'), 'usernameTrim')
+  assert.match(t('zh', checkUsername(' user')), /首尾/)
+  assert.equal(checkUsername('user name'), 'usernameWhitespace')
+  assert.match(t('zh', checkUsername('user name')), /空白/)
+  assert.equal(checkUsername('user\tname'), 'usernameWhitespace')
+  assert.equal(checkUsername('user\u0000name'), 'usernameControl')
+  assert.match(t('zh', checkUsername('user\u0000name')), /控制字符/)
+  assert.equal(checkUsername('user!name'), 'usernameChars')
+  assert.match(t('zh', checkUsername('user!name')), /只能包含/)
+  assert.equal(checkUsername('user/../name'), 'usernameChars')
 })
 
 test('setup 拒绝不合规用户名（含全角空格与路径分隔符）', async () => {

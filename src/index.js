@@ -24,6 +24,7 @@ import { defaultSettingsFilePath, settingsFilePayload } from './settings-file.js
 import { loadUsersSync, quarantineUsersSync, saveUsersSync } from './user-store.js'
 import { loginPageHtml } from './login-page.js'
 import { setupPageHtml } from './setup-page.js'
+import { LOCALE_COOKIE, localeFromConfig, normalizeLocale, resolveLocale, t } from './i18n.js'
 
 export const name = 'login-gateway'
 
@@ -326,6 +327,9 @@ export function resolveConfig(config = {}) {
     // 会话绑定 User-Agent：HTTP 直连场景下被嗅探的 Cookie 在不同客户端上不可复用；
     // 浏览器升级换 UA 后需重新登录。设 false 可关闭。
     bindUserAgent: raw.bindUserAgent ?? true,
+    // 界面语言：'zh'/'en' 显式钉死（管理员面，浏览器 Cookie 不得覆盖）；
+    // null/非法值 = 自动（Cookie > Accept-Language > 'zh' 默认中文）。
+    locale: localeFromConfig(raw.locale),
   }
 }
 
@@ -420,10 +424,10 @@ export function apply(ctx, config = {}) {
   /**
    * 全局认证节流闸：login / change-password 中所有会触发 scrypt 的尝试必须先过。
    * 超限返回 true 并已写好 429 响应。
-   */  function authThrottled(req, res, kind) {
+   */  function authThrottled(req, res, kind, locale = 'zh') {
     if (authThrottle.acquire()) return false
     log(`认证节流触发 ip=${clean(getClientIp(req))} kind=${kind}`)
-    sendJson(res, 429, { error: '尝试过于频繁，请一分钟后再试' })
+    sendJson(res, 429, { error: t(locale, 'tooFrequent') })
     return true
   }
 
@@ -456,16 +460,16 @@ export function apply(ctx, config = {}) {
     writeSetupToken(cfg.userStorePath, setupToken, log)
   }
 
-  async function handleLogin(req, res) {
+  async function handleLogin(req, res, locale) {
     const ip = getClientIp(req)
     if (limiter.isLocked(ip)) {
-      return sendJson(res, 401, { error: `失败次数过多，已锁定 ${cfg.lockMinutes} 分钟，请稍后再试` })
+      return sendJson(res, 401, { error: t(locale, 'lockedTooMany', cfg.lockMinutes) })
     }
     const lockMsg = (dim) => dim === 'username' || dim === 'both'
-      ? '该账号已被临时锁定，请稍后再试'
-      : `失败次数过多，已锁定 ${cfg.lockMinutes} 分钟，请稍后再试`
+      ? t(locale, 'lockedAccount')
+      : t(locale, 'lockedTooMany', cfg.lockMinutes)
     const body = await readJsonBody(req)
-    if (body === null) return sendJson(res, 400, { error: '请求体不是有效的 JSON' })
+    if (body === null) return sendJson(res, 400, { error: t(locale, 'invalidJson') })
     const username = asString(body.username).trim()
     const password = asString(body.password)
     // 用户名维度的限速键统一小写，防 'Admin'/'ADMIN' 变体稀释锁定
@@ -475,7 +479,7 @@ export function apply(ctx, config = {}) {
       log(`登录拒绝（已锁定） ip=${clean(ip)} user=${clean(username)}`)
       return sendJson(res, 401, { error: lockMsg(preLock) })
     }
-    if (authThrottled(req, res, 'login')) return
+    if (authThrottled(req, res, 'login', locale)) return
     const user = users.find((u) => u.username === username)
     if (!user || !(await verifyPasswordAsync(password, user.passwordHash))) {
       if (!user) await fakeVerifyAsync(password) // 反枚举：不存在也消耗等价计算
@@ -486,7 +490,7 @@ export function apply(ctx, config = {}) {
         return sendJson(res, 401, { error: lockMsg(lock) })
       }
       log(`登录失败 ip=${clean(ip)} user=${clean(username)} 剩余=${remaining}`)
-      return sendJson(res, 401, { error: `用户名或密码错误，剩余可尝试次数：${remaining}` })
+      return sendJson(res, 401, { error: t(locale, 'badCredentials', remaining) })
     }
     limiter.reset(ip, usernameKey)
     const token = sessions.create(user.username, cfg.bindUserAgent ? uaBindKey(req.headers['user-agent']) : null)
@@ -495,36 +499,37 @@ export function apply(ctx, config = {}) {
     return sendJson(res, 200, { ok: true })
   }
 
-  async function handleSetup(req, res) {
+  async function handleSetup(req, res, locale) {
     const ip = getClientIp(req)
     if (setupLimiter.isLocked(ip)) {
-      return sendJson(res, 429, { error: `尝试次数过多，已锁定 ${cfg.setupLockMinutes} 分钟，请稍后再试` })
+      return sendJson(res, 429, { error: t(locale, 'setupLocked', cfg.setupLockMinutes) })
     }
-    const fail = (msg) => {
+    const fail = (msgKey) => {
+      const msg = t(locale, msgKey)
       log(`初始化失败 ip=${clean(ip)} 原因=${clean(msg)}`)
       const remaining = setupLimiter.recordFailure(ip)
       if (setupLimiter.isLocked(ip)) {
-        return sendJson(res, 429, { error: `尝试次数过多，已锁定 ${cfg.setupLockMinutes} 分钟，请稍后再试` })
+        return sendJson(res, 429, { error: t(locale, 'setupLocked', cfg.setupLockMinutes) })
       }
-      return sendJson(res, 400, { error: `${msg}，剩余可尝试次数：${remaining}` })
+      return sendJson(res, 400, { error: t(locale, 'failWithRemaining', msg, remaining) })
     }
     const body = await readJsonBody(req)
-    if (body === null) return sendJson(res, 400, { error: '请求体不是有效的 JSON' })
+    if (body === null) return sendJson(res, 400, { error: t(locale, 'invalidJson') })
     const token = asString(body.token).trim()
     const username = asString(body.username).trim()
     const password = asString(body.password)
     const password2 = asString(body.password2)
-    if (!safeEqualStr(token, setupToken)) return fail('一次性令牌不正确')
-    if (!username) return fail('用户名不能为空')
-    if (username.length > 64) return fail('用户名长度不能超过 64 个字符')
+    if (!safeEqualStr(token, setupToken)) return fail('setupTokenIncorrect')
+    if (!username) return fail('usernameEmpty')
+    if (username.length > 64) return fail('usernameTooLong')
     // 用户名一律存原始大小写、比对大小写敏感；限制字符集保证日志不可注入
     // （日志字段另有 clean() 净化），并避免全角空白/零宽字符造成的"看不见的差异"。
     const usernameIssue = checkUsername(username)
     if (usernameIssue) return fail(usernameIssue)
-    if (password.length < 8) return fail('密码长度至少 8 位')
+    if (password.length < 8) return fail('passwordTooShort')
     const weakReason = checkNewPassword(password)
     if (weakReason) return fail(weakReason)
-    if (password !== password2) return fail('两次输入的密码不一致')
+    if (password !== password2) return fail('passwordsMismatch')
     setupLimiter.reset(ip)
     users = [{ username, passwordHash: hashPassword(password), createdAt: new Date().toISOString() }]
     saveUsersSync(cfg.userStorePath, users)
@@ -539,7 +544,7 @@ export function apply(ctx, config = {}) {
    * 修改密码：需登录会话 + 当前密码验证。
    * 成功后吊销该用户名下除当前会话外的全部会话（凭据轮换后旧凭据残留访问失效）。
    */
-  async function handleChangePassword(req, res, session, currentToken) {
+  async function handleChangePassword(req, res, session, currentToken, locale) {
     const ip = getClientIp(req)
     // 用户名键统一小写（与 handleLogin 的 usernameKey 同源），否则大小写混用会让
     // 失败计数写进 'Admin' 而 reset 清 'admin' 清不掉。
@@ -548,11 +553,11 @@ export function apply(ctx, config = {}) {
     // （改密失败也会+"1"），随后连正确密码登录都被拒；独立后改密连错只锁已登录的
     // 改密入口，正确密码登录会清空登录桶，登录永远不因改密失误被锁。
     if (changePwLimiter.isLocked(ip, usernameKey)) {
-      return sendJson(res, 429, { error: `改密尝试次数过多，已锁定 ${cfg.lockMinutes} 分钟，请稍后再试` })
+      return sendJson(res, 429, { error: t(locale, 'changePwLocked', cfg.lockMinutes) })
     }
     const body = await readJsonBody(req)
-    if (body === null) return sendJson(res, 400, { error: '请求体不是有效的 JSON' })
-    if (authThrottled(req, res, 'change-password')) return
+    if (body === null) return sendJson(res, 400, { error: t(locale, 'invalidJson') })
+    if (authThrottled(req, res, 'change-password', locale)) return
     const oldPassword = asString(body.oldPassword)
     const newPassword = asString(body.newPassword)
     const newPassword2 = asString(body.newPassword2)
@@ -562,20 +567,20 @@ export function apply(ctx, config = {}) {
       const lock = changePwLimiter.lockedBy(ip, usernameKey)
       if (lock) {
         log(`改密失败并触发锁定 ip=${clean(ip)} user=${clean(session.username)}`)
-        return sendJson(res, 429, { error: `改密尝试次数过多，已锁定 ${cfg.lockMinutes} 分钟，请稍后再试` })
+        return sendJson(res, 429, { error: t(locale, 'changePwLocked', cfg.lockMinutes) })
       }
       log(`改密失败 ip=${clean(ip)} user=${clean(session.username)} 原因=当前密码错误 剩余=${remaining}`)
-      return sendJson(res, 401, { error: `当前密码不正确，剩余可尝试次数：${remaining}` })
+      return sendJson(res, 401, { error: t(locale, 'currentPasswordIncorrect', remaining) })
     }
-    if (newPassword.length < 8) return sendJson(res, 400, { error: '新密码长度至少 8 位' })
-    if (newPassword.length > 1024) return sendJson(res, 400, { error: '新密码过长' })
+    if (newPassword.length < 8) return sendJson(res, 400, { error: t(locale, 'newPasswordTooShort') })
+    if (newPassword.length > 1024) return sendJson(res, 400, { error: t(locale, 'newPasswordTooLong') })
     const weakReason = checkNewPassword(newPassword)
     if (weakReason) {
       log(`改密拒绝 user=${clean(session.username)} 原因=弱口令`)
-      return sendJson(res, 400, { error: weakReason })
+      return sendJson(res, 400, { error: t(locale, weakReason) })
     }
-    if (newPassword !== newPassword2) return sendJson(res, 400, { error: '两次输入的新密码不一致' })
-    if (newPassword === oldPassword) return sendJson(res, 400, { error: '新密码不能与当前密码相同' })
+    if (newPassword !== newPassword2) return sendJson(res, 400, { error: t(locale, 'newPasswordsMismatch') })
+    if (newPassword === oldPassword) return sendJson(res, 400, { error: t(locale, 'newPasswordSameAsOld') })
     user.passwordHash = hashPassword(newPassword)
     saveUsersSync(cfg.userStorePath, users)
     // 吊销该用户其余会话（保留当前），防止旧会话在凭据轮换后继续使用
@@ -595,31 +600,45 @@ export function apply(ctx, config = {}) {
     const url = new URL(req.url ?? '/', 'http://local')
     const pathname = url.pathname
     const cookies = parseCookies(req.headers.cookie)
+    // 本次请求语言：配置钉死 > 浏览器 Cookie > Accept-Language > 'zh'（默认中文）
+    const locale = resolveLocale({ configLocale: cfg.locale, cookieHeader: req.headers.cookie, acceptLanguage: req.headers['accept-language'] })
+    if (pathname === '/__gateway/locale') {
+      if (req.method !== 'POST') return sendText(res, 405, t(locale, 'onlyPost'))
+      const lang = normalizeLocale(url.searchParams.get('lang'))
+      if (!lang) return sendJson(res, 400, { error: 'lang', ok: false })
+      const parts = [LOCALE_COOKIE + '=' + lang, 'Max-Age=31536000', 'Path=/', 'SameSite=Lax']
+      if (cfg.secureCookie) parts.push('Secure')
+      res.setHeader('Set-Cookie', parts.join('; '))
+      return sendJson(res, 200, { ok: true, locale: lang })
+    }
+
     const sessionBindKey = cfg.bindUserAgent ? uaBindKey(req.headers['user-agent']) : undefined
     const session = sessions.get(cookies[COOKIE_NAME], sessionBindKey)
 
     if (!initialized) {
       if (pathname === '/setup') {
-        if (req.method === 'GET') return sendHtml(res, 200, setupPageHtml)
-        if (req.method === 'POST') return handleSetup(req, res)
-        return sendText(res, 405, '仅支持 GET / POST')
+        if (req.method === 'GET') return sendHtml(res, 200, setupPageHtml(locale))
+        if (req.method === 'POST') return handleSetup(req, res, locale)
+        return sendText(res, 405, t(locale, 'onlyGetPost'))
       }
+
       if (pathname === '/') {
         sendSecurityHeaders(res)
         res.writeHead(302, { Location: '/setup' })
         res.end()
         return
       }
-      return sendJson(res, 401, { error: '登录门卫尚未初始化，请先访问 /setup 完成设置' })
+      return sendJson(res, 401, { error: t(locale, 'notInitialized') })
     }
 
-    if (pathname === '/setup') return sendText(res, 410, '初始化已完成，设置入口已关闭')
+    if (pathname === '/setup') return sendText(res, 410, t(locale, 'setupDone'))
+
     if (pathname === '/login') {
-      if (req.method !== 'POST') return sendText(res, 405, '仅支持 POST')
-      return handleLogin(req, res)
+      if (req.method !== 'POST') return sendText(res, 405, t(locale, 'onlyPost'))
+      return handleLogin(req, res, locale)
     }
     if (pathname === '/logout') {
-      if (req.method !== 'POST') return sendText(res, 405, '仅支持 POST')
+      if (req.method !== 'POST') return sendText(res, 405, t(locale, 'onlyPost'))
       const username = session ? clean(session.username) : ''
       sessions.delete(cookies[COOKIE_NAME])
       // 一并吊销宿主的浏览器会话 Cookie：共享浏览器上，下一个人登录门卫后
@@ -653,22 +672,22 @@ export function apply(ctx, config = {}) {
         res.end()
         return
       }
-      if (pathname === '/') return sendHtml(res, 200, loginPageHtml)
+      if (pathname === '/') return sendHtml(res, 200, loginPageHtml(locale))
       const hint = String(req.headers.accept ?? '').includes('text/html')
-        ? '登录已失效，请刷新页面或重新访问 / 登录'
-        : '未登录，请先访问 / 登录'
+        ? t(locale, 'sessionExpired')
+        : t(locale, 'notLoggedIn')
       return sendJson(res, 401, { error: hint })
     }
 
     // 门卫托管的设置文件下载（需登录）：宿主机无桌面环境时 dsh 原生打开必然失败，
     // 修改密码（需登录）：验证当前密码后轮换哈希并吊销其他会话
     if (pathname === '/change-password') {
-      if (req.method !== 'POST') return sendText(res, 405, '仅支持 POST')
-      return handleChangePassword(req, res, session, cookies[COOKIE_NAME])
+      if (req.method !== 'POST') return sendText(res, 405, t(locale, 'onlyPost'))
+      return handleChangePassword(req, res, session, cookies[COOKIE_NAME], locale)
     }
     if (cfg.settingsFileDownload && pathname === '/__gateway/settings.yaml') {
-      if (req.method !== 'GET' && req.method !== 'HEAD') return sendText(res, 405, '仅支持 GET / HEAD')
-      const payload = settingsFilePayload(cfg.settingsFilePath)
+      if (req.method !== 'GET' && req.method !== 'HEAD') return sendText(res, 405, t(locale, 'onlyGetHead'))
+      const payload = settingsFilePayload(cfg.settingsFilePath, locale)
       if (!payload.ok) {
         log(`设置文件下载失败：${payload.detail ?? payload.reason}`, payload.status >= 500 ? 'error' : 'warn')
         return sendJson(res, payload.status, { error: payload.reason })
@@ -693,6 +712,7 @@ export function apply(ctx, config = {}) {
       settingsDownload: cfg.settingsFileDownload && !nativeOpenAvailable(),
       trustProxy: cfg.trustProxy,
       dshAuth: getDshAuth(),
+      locale,
     })
   }
 
