@@ -24,7 +24,7 @@ dsh Desktop 的宿主进程（`dsh-desktop-host` 拉起）只监听回环地址�
 > - 防火墙放行用的是 Windows 专用命令（`New-NetFirewallRule`），Linux/macOS 需自行等效配置；
 > - `nativeOpenAvailable()` 的原生"在应用中打开"分支只在 Windows 上验证过；
 > - 证书路径、令牌文件路径的写法按 Windows 习惯给出（`%USERPROFILE%`、盘符），其它平台需换成 POSIX 路径；
-> - 全部 173 个测试用例的实测环境是 Windows + Node 24。
+> - 全部 185 个测试用例的实测环境是 Windows + Node 24。
 >
 > 在其它平台使用前，请先跑 `node --test` 并自行验证局域网访问链路。
 
@@ -77,6 +77,19 @@ pnpm add "link:D:/DSH/dsh-login-gateway-desktop"
 在 dsh Desktop 的会话里让 agent 调用插件管理工具（`tool-plugin-manager`）安装本目录。
 
 装好后**重启 dsh Desktop** 生效。
+
+### 从 npm 安装
+
+本包在 npm 上的名字就是 `dsh-login-gateway-desktop`（未加 scope）；预发布版本（`-rc`）打在 `next` 标签上，
+`latest` 留给首个稳定版——所以现在要装的话得带上标签：
+
+```
+# 桌面端：应用内 插件 页 → 安装 → 填包名
+dsh-login-gateway-desktop@next
+```
+
+插件页走的是与应用同一套 Plugin Manager（同「方式 A」），会把包名写进 `~/.dsh/profiles/desktop/package.json`。
+`dsh plugin --profile desktop add` 依然会被 CLI 拒绝——桌面 profile 只能由应用侧写入。
 
 ---
 
@@ -346,7 +359,7 @@ asar 解包源码比对 + **真机闸实测 + 真实宿主端到端实测**，�
   本插件的兜底修复按 `owner.persistence !== undefined || owner.mirror` 门控，**遇到该字段缺失时
   自动跳过**，属预期行为、非故障。
 
-测试：`node --test`（**173 例全绿、0 跳过**，含 3 例 `desktop-live-host` 对**真实运行中的
+测试：`node --test`（**185 例全绿、0 跳过**，含 3 例 `desktop-live-host` 对**真实运行中的
 0.2.1-rc.2 桌面宿主**实测：直连 401 基线、门卫改写 Host 后过栅栏、响应字节一致）。
 
 ### dsh 0.2.2-rc.1 适配结论（2026-11-06）
@@ -380,7 +393,7 @@ asar 解包源码逐条复核 + **宿主自带 `evaluatePluginCompatibility` 真
   的 connection handle 仍是字面量对象（`isLoopback` 可写）；`window.__ModuleLoader__` 仍在
   `dsh-client-modules` 里。`dsh.client` manifest 的 `platform: web` / `inject` / `immediately`
   三键继续被识别。
-- **测试**：`node --test` **173 例全绿、0 跳过**（其中 3 例 `desktop-live-host` 打的是
+- **测试**：`node --test` **185 例全绿、0 跳过**（其中 3 例 `desktop-live-host` 打的是
   **正在运行的 0.2.2-rc.1 桌面宿主**——`DSH_WEB_URL=http://127.0.0.1:29693`，随机端口；
   直连基线 401、经门卫拿 401 而非 403、响应逐字节一致）。`test/supply-chain.test.js` 新增 0.2.2 段守护
   （engines 正则 + 判定表行 `0.2.2-alpha.0` / `0.2.2-rc.1` / `0.2.2`），并补一条
@@ -430,6 +443,31 @@ node --test          # 全部测试（零依赖，node 内置 test runner）
 ```
 
 `docs/` 是内部适配与审计记录，不随包发布（见 `.gitignore`）。
+
+## 发布（维护者）
+
+**版本号就是发布开关。** 改 `package.json` 的 `version`（本仓惯例：与所适配的 dsh 宿主版本逐字一致）、
+同步 `CHANGELOG.md`、提交并 push 到 `master`；GitHub Actions（`.github/workflows/publish.yml`）会先用
+registry 状态码判断这个版本是否已存在，不存在才 `npm publish`——重复发布是硬 409，所以不做「失败即重试」。
+
+| 版本形态 | dist-tag | 装法 |
+|---|---|---|
+| `0.3.0-rc.1`（含 `-`，预发布） | `next` | `dsh-login-gateway-desktop@next` |
+| `0.3.0`（稳定） | `latest` | `dsh-login-gateway-desktop` |
+
+首次发布或本地手工发布：
+
+```sh
+npm login                      # 需要一个对该包有 publish 权限的账号
+npm test                       # 本仓没有也不允许安装/发布钩子（supply-chain 测试守着），这一步必须自己跑
+npm pack --dry-run             # 先看清单：files 白名单，14 个文件左右
+npm publish --dry-run          # 演练：只校验，不写 registry
+npm publish --tag next         # 预发布版本务必带标签，别把 rc 顶成 latest
+```
+
+CI 侧需要仓库 Secret `NPM_TOKEN`（npm granular access token，权限只给这一个包 + publish；
+账号开了 2FA 时必须是 bypass-2FA 的 granular token，否则 CI 会卡在一次性验证码上）。
+装好后在 dsh Desktop 的插件页按包名安装，重启宿主生效。
 
 ## License
 

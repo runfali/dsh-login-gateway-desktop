@@ -8,12 +8,19 @@
     "dsh-login-gateway-desktop-hash": "bin/hash.js"
   },
   "license": "MIT",
-  "scripts": {
-    "test": "node --test"
+  "homepage": "https://github.com/runfali/dsh-login-gateway-desktop#readme",
+  "bugs": {
+    "url": "https://github.com/runfali/dsh-login-gateway-desktop/issues"
   },
   "repository": {
     "type": "git",
     "url": "git+https://github.com/runfali/dsh-login-gateway-desktop.git"
+  },
+  "publishConfig": {
+    "access": "public"
+  },
+  "scripts": {
+    "test": "node --test"
   },
   "dsh": {
     "engines": {
@@ -41,6 +48,7 @@
     "lib",
     "cordis.patch.yml",
     "README.md",
+    "CHANGELOG.md",
     "LICENSE"
   ],
   "keywords": [
@@ -49,6 +57,9 @@
     "deepseek-harness",
     "auth",
     "gateway",
+    "login",
+    "reverse-proxy",
+    "websocket",
     "desktop"
   ],
   "engines": {

@@ -1,0 +1,51 @@
+name: publish-npm
+
+# 版本号本身就是发布触发器（与 dsh-fact-memory 同一套判据）：
+# push 到 master 时，若 registry 上还没有 package.json 里的这个版本就发布，
+# 已有则跳过——重复发布是硬 409，不做「失败即重试」的假动作。
+# 预发布版本（版本号含 "-"，如 0.3.0-rc.1）打进 next 标签，不顶掉 latest。
+
+on:
+  push:
+    branches: [master]
+  workflow_dispatch:
+
+jobs:
+  publish:
+    runs-on: ubuntu-latest
+    permissions:
+      contents: read
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-node@v4
+        with:
+          node-version: "24"
+          registry-url: "https://registry.npmjs.org"
+      - run: node --version
+      - run: npm test
+      - name: Show which account the token belongs to
+        env:
+          NODE_AUTH_TOKEN: ${{ secrets.NPM_TOKEN }}
+        run: npm whoami
+      - name: Publish when the version is new
+        env:
+          NODE_AUTH_TOKEN: ${{ secrets.NPM_TOKEN }}
+        run: |
+          NAME=$(node -p "require('./package.json').name")
+          VERSION=$(node -p "require('./package.json').version")
+          URL_PATH=$(node -p "encodeURIComponent(require('./package.json').name)")
+          STATUS=$(curl -s -o /dev/null -w '%{http_code}' "https://registry.npmjs.org/$URL_PATH/$VERSION")
+          echo "registry status for $NAME@$VERSION: $STATUS"
+          # registry 的状态码说了算，不看 npm CLI 的退出码：某些 npm 版本对不存在的包
+          # 也返回 0，那会让每一次发布都静默跳过。
+          if [ "$STATUS" = "200" ]; then
+            echo "$NAME@$VERSION already exists - skipping."
+            exit 0
+          fi
+          if [ "$(node -p "String(require('./package.json').version).includes('-')")" = "true" ]; then
+            TAG=next
+          else
+            TAG=latest
+          fi
+          npm publish --access public --tag "$TAG"
+          echo "published $NAME@$VERSION with dist-tag $TAG"
