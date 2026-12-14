@@ -9,6 +9,10 @@
 
 下面按 npm 版本记录；两条线还共用一个号的历史里程碑单列在末尾。
 
+## 0.1.1 — 2026-12-14
+
+- **README 双语**：英文主版 `README.md`（顶部 `[English | 简体中文]` 切换链接，正文零中文）+ 简体中文版 `README.zh-CN.md` 双份互链；`package.json` 的 `files` 白名单新增中文版，`description` 改英文一句话定位。
+
 ## 0.1.0 — 2026-12-14
 
 首个 npm 发布（`@runfa.li/dsh-login-gateway-desktop`），功能等同仓库里程碑 `v0.3.0-rc.1`（宿主 dsh 0.3.0-rc.1）。

@@ -1,6 +1,6 @@
 {
   "name": "@runfa.li/dsh-login-gateway-desktop",
-  "version": "0.1.0",
+  "version": "0.1.1",
   "description": "Login-gateway plugin for the DeepSeek Harness desktop client (Electron): a LAN entry point with username/password sign-in in front of a loopback-only dsh Desktop host; the proxy target port is auto-discovered at runtime",
   "type": "module",
   "main": "src/index.js",
