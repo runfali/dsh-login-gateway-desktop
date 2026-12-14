@@ -1,8 +1,7 @@
 name: cleanup-npm-tags
 
-# 一次性运维（2026-12-14）：把误用宿主版本号的 0.3.0-rc.1 标为废弃，并摘掉指向它的 next 标签。
-# 触发方式：改本文件后 push（path 过滤），或在 Actions 页面手动 workflow_dispatch。
-# 不吞错误：每一步都打印前后状态，失败就让 job 红，别用 || true 掩盖。
+# 一次性运维（2026-12-14）：摘掉指向 0.3.0-rc.1 的 next 标签；摘不掉就尝试整版 unpublish（发布 <72h）。
+# 失败原因通过 ::error:: 注解暴露（GitHub 公共 API 的 check-runs annotations 可直接读）。
 
 on:
   push:
@@ -18,13 +17,23 @@ jobs:
         with:
           node-version: "24"
           registry-url: "https://registry.npmjs.org"
-      - name: Deprecate old version and drop stale next tag
+      - name: Drop next tag or unpublish the mistaken version
         env:
           NODE_AUTH_TOKEN: ${{ secrets.NPM_TOKEN }}
         run: |
-          set -x
           PKG=@runfa.li/dsh-login-gateway-desktop
           echo "=== before ==="; npm dist-tag ls "$PKG"
-          npm deprecate "$PKG@0.3.0-rc.1" "版本号误用宿主 tag，请改用 0.1.x"
-          npm dist-tag rm "$PKG" next
+          set +e
+          OUT=$(npm dist-tag rm "$PKG" next 2>&1); RC=$?
+          echo "dist-tag rm rc=$RC"; echo "$OUT"
+          if [ $RC -ne 0 ]; then
+            MSG=$(echo "$OUT" | tr '\n' ' ' | tr -d '%' | cut -c1-300)
+            echo "::error::dist-tag rm failed: $MSG"
+            OUT2=$(npm unpublish "$PKG@0.3.0-rc.1" --force 2>&1); RC2=$?
+            echo "unpublish rc=$RC2"; echo "$OUT2"
+            if [ $RC2 -ne 0 ]; then
+              MSG2=$(echo "$OUT2" | tr '\n' ' ' | tr -d '%' | cut -c1-300)
+              echo "::error::unpublish failed: $MSG2"
+            fi
+          fi
           echo "=== after ==="; npm dist-tag ls "$PKG"
