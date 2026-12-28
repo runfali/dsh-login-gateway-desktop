@@ -100,7 +100,8 @@ test('经门卫登录后再说：宿主回 401 而不是 403（Host 改写通过
     )
 
     const jar = cookieOf(await login(gw.port))
-    // 门卫没有 connection 服务（测试桩）→ 不做令牌交换 → 宿主按「缺 dsh-auth Cookie」回 401。
+    // 门卫只对首页 `/` 的导航做令牌交换（此处请求 /index.html，不触发交换），
+    // 于是宿主按「缺 dsh-auth Cookie」回 401。
     // 403 会说明 Host 改写失效（非 loopback 被栅栏拒绝）——这正是本条要抓的回归。
     const res = await request(gw.port, 'GET', '/index.html', { headers: { cookie: jar } })
     assert.equal(res.status, 401, `应透传宿主的 401，实际 ${res.status}（403 = Host 改写失效，502 = 反代目标不可达）`)

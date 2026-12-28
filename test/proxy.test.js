@@ -6,7 +6,7 @@
 import test from 'node:test'
 import assert from 'node:assert/strict'
 
-import { rewriteHeaders, nativeOpenAvailable } from '../src/proxy.js'
+import { rewriteHeaders, formatAuthority, nativeOpenAvailable } from '../src/proxy.js'
 
 test('rewriteHeaders 把 Host/Origin 改写为 loopback 形态', () => {
   const out = rewriteHeaders(
@@ -22,6 +22,16 @@ test('rewriteHeaders 把 Host/Origin 改写为 loopback 形态', () => {
   assert.equal(out.origin, 'http://127.0.0.1:3080')
   // 业务头原样保留（会话 Cookie 必须透传）
   assert.equal(out.cookie, 'dsh_gw_session=x; other=y')
+})
+
+test('IPv6 字面量 targetHost：Host/Origin 的 authority 加方括号，已是方括号的原样保留', () => {
+  assert.equal(formatAuthority('::1', 3080), '[::1]:3080')
+  assert.equal(formatAuthority('[::1]', 3080), '[::1]:3080')
+  assert.equal(formatAuthority('127.0.0.1', 3080), '127.0.0.1:3080')
+  assert.equal(formatAuthority('localhost', 3080), 'localhost:3080')
+  const out = rewriteHeaders({ host: 'gw.example.com', origin: 'https://gw.example.com' }, '::1', 3080)
+  assert.equal(out.host, '[::1]:3080')
+  assert.equal(out.origin, 'http://[::1]:3080')
 })
 
 test('rewriteHeaders 无条件补 Sec-Fetch-Site: same-origin', () => {

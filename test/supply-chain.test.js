@@ -119,66 +119,31 @@ test('.gitignore 忽略内部文档目录', () => {
   assert.match(ignore, /^docs\/$/m, 'docs/ 必须被 git 忽略（内部审计与调研文档不外发）')
 })
 
-test('npm 包版本与宿主兼容区间解耦：版本独立语义化，不再要求被 engines 覆盖', () => {
-  // 双轨（2026-12-14 定）：git tag 对齐所适配的 dsh 宿主版本（v0.3.0-rc.1 …），
-  // npm 版本走本插件自己的语义化线（0.1.x 起独立演进）。
-  // 此前两条线共用同一个号（package.json version 逐字等于宿主版本与 tag），旧断言
-  // 「pkg.version 必须落在 engines 区间内」才成立；解耦后它只会把宿主区间钉死成 0.1.x，
-  // 属于前提已消失的保护。现在守两件事：版本号自身合法 + 兼容下界仍是 0.1.7 线。
-  const range = pkg.dsh?.engines?.dsh
-  assert.ok(typeof range === 'string' && range.length > 0, '必须声明 dsh.engines.dsh')
+test('npm 包版本与宿主兼容区间解耦：独立语义化版本，声明只覆盖 0.4 线并拒绝 0.5 预发布', () => {
+  const range = pkg.engines?.dsh
+  assert.ok(typeof range === 'string' && range.length > 0, '必须声明顶层 engines.dsh（0.4 宿主只读 manifest.engines.dsh）')
   assert.match(pkg.version, /^\d+\.\d+\.\d+(?:-[0-9A-Za-z.-]+)?$/, 'package.json version 必须是合法 semver')
-  assert.match(range, />=\s*0\.1\.7-/, 'engines 下界必须仍是 0.1.7 线（契约收窄后不再支持更早版本）')
-})
-
-test('engines 必须显式覆盖 0.1.7 / 0.2.0 / 0.2.1 / 0.2.2 预发布段，且不得再声明 0.1.5 段（契约收窄）', () => {
-  const range = pkg.dsh?.engines?.dsh ?? ''
-  // dsh 侧用 includePrerelease:true 判定；pnpm 安装期则是严格 semver——预发布版本
-  // 必须有同元组预发布下界，所以 0.1.7-rc.* / 0.2.0-rc.* / 0.2.1-rc.* / 0.2.2-rc.* 各需要自己的 clause。
-  // 0.2.2 段（2026-11-06 补）：桌面运行时已到 0.2.2-rc.1，缺该段时宿主闸靠
-  // includePrerelease 侥幸放行，但 pnpm 严格模式会拒——安装期与启动期判定分叉。
-  assert.match(range, />=\s*0\.1\.7-(alpha|beta|rc)\.\d+/, 'engines 需显式包含 0.1.7 预发布下界')
-  assert.match(range, />=\s*0\.2\.0-(alpha|beta|rc)\.\d+/, 'engines 需显式包含 0.2.0 预发布下界')
-  assert.match(range, />=\s*0\.2\.1-(alpha|beta|rc)\.\d+/, 'engines 需显式包含 0.2.1 预发布下界')
-  assert.match(range, />=\s*0\.2\.2-(alpha|beta|rc)\.\d+/, 'engines 需显式包含 0.2.2 预发布下界')
-  // 0.3.0 段（2026-12-14 补）：桌面运行时已到 0.3.0-rc.1；0.2 线的 <0.3.0 上界在
-  // 宿主闸纯比较器下仍放行其预发布，但 pnpm 严格模式会拒、且 0.3.0 正式版双双被拒。
-  assert.match(range, />=\s*0\.3\.0-(alpha|beta|rc)\.\d+/, 'engines 需显式包含 0.3.0 预发布下界')
-  // 契约收窄（2026-09-27）：桌面运行时基线是 0.1.7-rc.2，旧线（0.1.5/0.1.2）不再支持。
-  // 保留 0.1.5 段会让 pnpm 把 @deepseek-ai/dsh 解析到 0.1.5-rc.3（实测 lockfile 钉死，
-  // 装进本仓 node_modules 的就是错的版本）。
-  assert.doesNotMatch(range, />=\s*0\.1\.5-/, 'engines 不得再声明 0.1.5 预发布下界')
-  // 兼容闸（app-boot 的 evaluatePluginCompatibility）**只**读 peerDependencies 里
-  // @deepseek-ai/dsh* 的条目，从不读 dsh.engines.dsh。两者必须逐字一致。
+  assert.equal(pkg.version, '0.1.2', '本次 0.4 适配版本为 0.1.2')
+  // 上界 <0.5.0-0（semver 里 0.5.0 的最小预发布）而不是 <0.5.0：后者在宿主闸
+  // includePrerelease:true 下会放行 0.5.0-alpha.0 / 0.5.0-rc.1。
+  assert.equal(range, '>=0.4.0-alpha.0 <0.5.0-0', 'engines 必须覆盖 0.4.0 预发布与 0.4.x 正式版，并拒绝 0.5 预发布/正式版')
+  // dsh 0.4 的 evaluatePluginCompatibility（app.asar 内 dsh-app-boot）：manifest.engines.dsh 存在时只读它，
+  // peerDependencies 被忽略；只有没有 engines.dsh 时才逐个检查 @deepseek-ai/dsh* peer。
+  // 两个字段保持逐字一致，pnpm 严格模式与宿主闸对 0.5（含预发布）都拒绝。
   assert.equal(
     pkg.peerDependencies['@deepseek-ai/dsh'], range,
-    'peerDependencies["@deepseek-ai/dsh"] 必须与 dsh.engines.dsh 一致（闸只认前者）',
+    'peerDependencies["@deepseek-ai/dsh"] 必须与顶层 engines.dsh 逐字一致',
   )
 })
 
-test('dsh 的 peer 兼容判定：本插件必须被桌面运行时 0.3.0-rc.1 接受', () => {
-  // 审计第四轮补测（2026-09-29，dsh 0.2.0-rc.1 适配轮）。延续上一轮把「未验证项」
-  // 变成可执行守护的做法。
-  //
-  // 判定逻辑**逐行复刻** dsh-app-boot 的 evaluatePluginCompatibility
-  // （0.2.2-rc.1 坐标：lib/index.js:1129 / :1097-1116 / satisfies :1094；0.2.1 时在 :286-313，
-  //  每版都会漂，引用前重 grep）：
-  //   1. 只检查 @deepseek-ai/dsh 与 @deepseek-ai/dsh-* 两类 peer
-  //   2. semver.satisfies(runtime, range, { includePrerelease: true })，空串视为不兼容
-  //   3. workspace:^ / ~ / * 视为「等于当前运行时」
-  // 用同一条规则跑真实 manifest，断言桌面运行时通过——安装 preflight 与启动 preflight
-  // 都是这条规则，所以本用例绿 ≈ 插件不会被兼容性闸门拦下。
-  //
-  // ⚠️ 模式说明（2026-10-19 补，勿删）：下面的自实现 satisfies **建模的是严格模式**
-  // （比较器 + 预发布可见性规则），不是宿主闸的 includePrerelease 纯比较器模式。
-  // 两种模式在「上界自身的预发布」上分叉（如 0.3.0-alpha.0：严格 false / 宿主 true）。
-  // 方向是安全的：严格 ⊂ 宿主闸的放行集，所以「严格通过 ⇒ 宿主闸必通过」，
-  // 本守护偏保守，不会出现「测试绿但真机被拒」。反之不成立，故不要把它当作
-  // 宿主闸的逐字复刻来断言「某版本必须被拒」——那类断言只有落在非分叉行上才成立。
-  //
-  // 自实现 semver 子集（不引依赖，见上文零依赖约束）：只支持本仓声明的
-  // 「>=X <Y」析取式，外加预发布比较规则。若将来改成别的形状（^ ~ 等），
-  // 本用例会因解析不了而报红——这是刻意的，避免守护静默失效。
+test('dsh 宿主兼容判定：复刻 0.4 evaluatePluginCompatibility（engines 优先、否则全部 dsh peer）', () => {
+  // 判定逻辑复刻 app.asar 内 dsh-app-boot/lib/index.js:1398-1446：
+  //   - 自有 engines.dsh 存在：只读它（必须是字符串），符合则 {}，否则 { 'engines.dsh': range }
+  //   - 否则遍历 peerDependencies 中名称为 @deepseek-ai/dsh 或 @deepseek-ai/dsh-* 的条目，
+  //     每个都要满足；workspace:^ / ~ / * 视为当前 runtime
+  //   - satisfies 一律带 includePrerelease:true（宿主闸）
+  // 同时实现 pnpm 安装期的严格模式（不带 includePrerelease），用于核对支持口径。
+  // 自实现 semver 子集只支持本仓声明的「>=X <Y」析取式，改成其它形状会报红。
   const parse = (v) => {
     const m = /^(\d+)\.(\d+)\.(\d+)(?:-([0-9A-Za-z.-]+))?$/.exec(v)
     if (!m) throw new Error(`无法解析版本：${v}`)
@@ -201,10 +166,9 @@ test('dsh 的 peer 兼容判定：本插件必须被桌面运行时 0.3.0-rc.1 �
     }
     return 0
   }
-  /** 复刻 dsh 的判定：includePrerelease 语义下 range 是否覆盖 runtime。 */
-  const satisfies = (runtime, range) => {
-    if (range.trim() === '') return false
-    if (['workspace:^', 'workspace:~', 'workspace:*'].includes(range)) return true
+  const satisfies = (runtime, range, { includePrerelease = false } = {}) => {
+    // 宿主 semver.satisfies 对非法/空区间返回 false；workspace: 只允许出现在 peer 且由调用方替换为 runtime
+    if (typeof range !== 'string' || range.trim() === '' || range.includes('workspace:')) return false
     const ver = parse(runtime)
     return range.split('||').some((clause) => {
       const parts = clause.trim().split(/\s+/).filter(Boolean)
@@ -216,49 +180,91 @@ test('dsh 的 peer 兼容判定：本插件必须被桌面运行时 0.3.0-rc.1 �
         else if (part.startsWith('<=')) { op = '<='; bound = part.slice(2) }
         else if (part.startsWith('<')) { op = '<'; bound = part.slice(1) }
         else if (part.startsWith('>')) { op = '>'; bound = part.slice(1) }
-        else { throw new Error(`不支持的区间片段（守护需同步更新）：${part}`) }
+        else throw new Error(`不支持的区间片段（守护需同步更新）：${part}`)
         const b = parse(bound)
         const c = cmp(ver, b)
         if (op === '>=' && c < 0) ok = false
         if (op === '<' && c >= 0) ok = false
         if (op === '<=' && c > 0) ok = false
         if (op === '>' && c <= 0) ok = false
-        // 预发布例外：runtime 本身是预发布时，区间内必须出现同元组预发布边界
+        // 严格模式：runtime 是预发布时，区间内必须出现同元组的预发布边界
         if (b.pre !== null && b.major === ver.major && b.minor === ver.minor && b.patch === ver.patch) {
           sawPrereleaseBoundOfSameTuple = true
         }
       }
-      if (ver.pre !== null && !sawPrereleaseBoundOfSameTuple) return false
+      if (!includePrerelease && ver.pre !== null && !sawPrereleaseBoundOfSameTuple) return false
       return ok
     })
   }
+  const satisfiesHost = (runtime, range) => typeof range === 'string' && range.trim() !== '' && satisfies(runtime, range, { includePrerelease: true })
+  const unmetRequirements = (fields, runtime) => {
+    const engines = Object.hasOwn(fields, 'engines') && fields.engines !== null && typeof fields.engines === 'object' ? fields.engines : {}
+    if (Object.hasOwn(engines, 'dsh')) {
+      const range = engines.dsh
+      return satisfiesHost(runtime, range) ? {} : { 'engines.dsh': range }
+    }
+    if (!Object.hasOwn(fields, 'peerDependencies')) return {}
+    const unmet = {}
+    for (const [name, range] of Object.entries(fields.peerDependencies ?? {})) {
+      if (name !== '@deepseek-ai/dsh' && !name.startsWith('@deepseek-ai/dsh-')) continue
+      // workspace:^ / ~ / * 视为当前 runtime（runtime 本身是合法 semver，必满足自身）
+      if (['workspace:^', 'workspace:~', 'workspace:*'].includes(range)) continue
+      if (!satisfiesHost(runtime, range)) unmet[name] = range
+    }
+    return unmet
+  }
 
-  const range = pkg.peerDependencies['@deepseek-ai/dsh']
-  assert.ok(typeof range === 'string' && range.length > 0, '必须声明 peerDependencies["@deepseek-ai/dsh"]')
+  const range = pkg.engines.dsh
+  assert.equal(range, '>=0.4.0-alpha.0 <0.5.0-0')
+  // 当前桌面运行时（app.asar 内 dsh/package.json 实测 0.4.0-rc.1）
+  const acceptedHost = ['0.4.0-alpha.0', '0.4.0-alpha.1', '0.4.0-beta.1', '0.4.0-rc.1', '0.4.0', '0.4.1-rc.1', '0.4.1', '0.4.2', '0.4.99', '0.4.99-beta.1']
+  // pnpm 严格模式只允许同元组预发布（下界 0.4.0）与 0.4.x 正式版；0.4.1-rc.* 等会被安装期拒绝
+  const acceptedStrict = ['0.4.0-alpha.0', '0.4.0-alpha.1', '0.4.0-beta.1', '0.4.0-rc.1', '0.4.0', '0.4.1', '0.4.2', '0.4.99']
+  // 0.5 正式版与全部 0.5 预发布、以及 0.3.x 及更早：严格模式与宿主闸都拒绝
+  const rejectedBoth = ['0.5.0-alpha.0', '0.5.0-beta.1', '0.5.0-rc.1', '0.5.0', '0.5.0-0', '0.5.1', '1.0.0', '0.4.0-0', '0.3.0', '0.3.0-rc.1', '0.3.0-alpha.0', '0.2.2-rc.1', '0.2.2', '0.1.8', '0.1.7-rc.2', '0.1.1']
+  for (const rt of acceptedHost) assert.equal(satisfies(rt, range, { includePrerelease: true }), true, `宿主闸应接受 dsh ${rt}`)
+  for (const rt of acceptedStrict) assert.equal(satisfies(rt, range), true, `pnpm 严格模式应接受 dsh ${rt}`)
+  for (const rt of ['0.4.1-rc.1', '0.4.99-beta.1']) assert.equal(satisfies(rt, range), false, `pnpm 严格模式应拒绝非 0.4.0 元组的预发布 dsh ${rt}`)
+  for (const rt of rejectedBoth) {
+    assert.equal(satisfies(rt, range), false, `pnpm 严格模式应拒绝 dsh ${rt}`)
+    assert.equal(satisfies(rt, range, { includePrerelease: true }), false, `宿主闸（includePrerelease）应拒绝 dsh ${rt}`)
+  }
 
-  // 桌面客户端当前捆的运行时（app.asar 内 dsh/package.json 的 version，实测 0.3.0-rc.1）
-  assert.ok(satisfies('0.3.0-rc.1', range), `桌面运行时 0.3.0-rc.1 不被区间「${range}」覆盖，安装会被拒`)
-  assert.ok(satisfies('0.3.0-alpha.0', range), `dsh 0.3.0-alpha.0 不被区间「${range}」覆盖`)
-  assert.ok(satisfies('0.2.2-rc.1', range), `dsh 0.2.2-rc.1 不被区间「${range}」覆盖`)
-  assert.ok(satisfies('0.2.2-alpha.0', range), `dsh 0.2.2-alpha.0 不被区间「${range}」覆盖`)
-  // 0.2 线其它预发布与正式版也必须在区间内（版本漂移时不至于突然失配）
-  for (const rt of ['0.3.0', '0.2.2', '0.2.1-rc.2', '0.2.1-alpha.1', '0.2.1', '0.2.0-rc.2', '0.2.0-alpha.0', '0.2.0', '0.2.3']) {
-    assert.ok(satisfies(rt, range), `dsh ${rt} 不被区间「${range}」覆盖`)
+  // 宿主闸模型：有 engines.dsh 只读它，peer 不参与
+  assert.deepEqual(unmetRequirements(pkg, '0.4.0-rc.1'), {})
+  for (const rt of rejectedBoth) {
+    assert.deepEqual(unmetRequirements(pkg, rt), { 'engines.dsh': range }, `宿主闸应只按 engines.dsh 判 dsh ${rt} 不满足`)
   }
-  // 旧基线（0.1.7 线）不能因这次放宽而丢失
-  for (const rt of ['0.1.7-rc.2', '0.1.7-rc.1', '0.1.7-alpha.5', '0.1.7-alpha.1']) {
-    assert.ok(satisfies(rt, range), `回归：dsh ${rt} 不被区间「${range}」覆盖`)
-  }
-  // 契约收窄（2026-09-27）：旧线明确不再支持，必须被判为不兼容——否则 pnpm 会重新
-  // 解析到 0.1.5-rc.3 并把它装进本仓 node_modules（实测已发生）。
-  for (const rt of ['0.1.5-rc.3', '0.1.5-rc.1', '0.1.6-alpha.2', '0.1.2-alpha.3']) {
-    assert.equal(satisfies(rt, range), false, `dsh ${rt} 已不在支持范围，必须被判为不兼容`)
-  }
-  // 反向断言：区间必须真的排掉不支持的大版本，否则等于没声明。
-  // 0.3.0 已进入支持范围（2026-12-14 适配轮），上界移到 <0.4.0；
-  // 对应的严格模式预发布负例改为下一大线 0.4.0-alpha.0（宿主闸模式下会被放行）。
-  assert.equal(satisfies('0.4.0', range), false, '0.4.0 必须被判为不兼容')
-  assert.equal(satisfies('0.4.0-alpha.0', range), false, '严格模式下 0.4.0-alpha.0 必须被拒（宿主闸模式会放行，见注释）')
-  assert.equal(satisfies('0.1.8', range), false, '0.1.8 必须被判为不兼容（未验证不提前放行）')
-  assert.equal(satisfies('0.1.1', range), false, '0.1.1 必须被判为不兼容')
+  assert.deepEqual(
+    unmetRequirements({ engines: { dsh: range }, peerDependencies: { '@deepseek-ai/dsh': '>=9.0.0' } }, '0.4.0'),
+    {},
+    '有 engines.dsh 时 peer 必须被忽略（即使 peer 不满足）',
+  )
+  assert.deepEqual(
+    unmetRequirements({ engines: { dsh: range }, peerDependencies: { '@deepseek-ai/dsh': '>=0.0.1' } }, '0.3.0'),
+    { 'engines.dsh': range },
+    '有 engines.dsh 时 peer 必须被忽略（即使 peer 满足）',
+  )
+  // 无 engines.dsh：回退读全部 @deepseek-ai/dsh* peer
+  assert.deepEqual(unmetRequirements({ peerDependencies: { '@deepseek-ai/dsh': range } }, '0.4.0'), {})
+  assert.deepEqual(
+    unmetRequirements({ peerDependencies: { '@deepseek-ai/dsh': range } }, '0.5.0-alpha.0'),
+    { '@deepseek-ai/dsh': range },
+    '无 engines 时 0.5 预发布同样被宿主闸拒绝',
+  )
+  assert.deepEqual(
+    unmetRequirements({ peerDependencies: { '@deepseek-ai/dsh': range, '@deepseek-ai/dsh-web-app': '>=9.0.0', react: '>=0' } }, '0.4.0'),
+    { '@deepseek-ai/dsh-web-app': '>=9.0.0' },
+    '无 engines 时检查全部 @deepseek-ai/dsh* peer，非 dsh peer 忽略',
+  )
+  assert.deepEqual(
+    unmetRequirements({ peerDependencies: { '@deepseek-ai/dsh': 'workspace:*' } }, '0.4.1-rc.1'),
+    {},
+    'workspace:* peer 视为当前 runtime（宿主闸 includePrerelease 下预发布 runtime 也满足）',
+  )
+  assert.deepEqual(
+    unmetRequirements({ engines: { dsh: 'workspace:*' } }, '0.4.0'),
+    { 'engines.dsh': 'workspace:*' },
+    'engines.dsh 不接受 workspace: 协议（按不满足处理）',
+  )
 })

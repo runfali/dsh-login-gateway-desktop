@@ -23,7 +23,7 @@ import { fileURLToPath } from 'node:url'
 
 import { resolveConfig, resolveTargetPort } from '../src/index.js'
 import { dshAuthCookieName } from '../src/proxy.js'
-import { startGateway, startUpstream, request, login, cookieOf } from './helpers.js'
+import { startGateway, startUpstream, request, login, cookieOf, launchTokenServices } from './helpers.js'
 
 const root = path.resolve(path.dirname(fileURLToPath(import.meta.url)), '..')
 const BASE = 'http://127.0.0.1:'
@@ -115,9 +115,8 @@ test('自动发现端到端：cookie 名按发现的端口反推，响应该来�
     res.writeHead(401, { 'content-type': 'text/plain' })
     res.end('no cookie')
   })
-  const conn = { authenticatedUrl(base) { const u = new URL(base); u.searchParams.set('token', TOKEN); return u.toString() } }
-  // targetPort: null = 自动发现；webServer 服务给出宿主真实端口
-  const gw = await startGateway({ targetPort: null }, true, { webServer: { port: up.port }, connection: conn })
+  // targetPort: null = 自动发现；webServer 服务给出宿主真实端口，entry-url 事件给出启动令牌
+  const gw = await startGateway({ targetPort: null }, true, launchTokenServices(TOKEN, { webServer: { port: up.port } }))
   try {
     // 先断言日志确认目标是**假宿主**（发现若失效，这里就止损，绝不去碰真实桌面宿主）
     const line = gw.logs.find((l) => l.includes('反代至')) ?? ''
@@ -147,4 +146,3 @@ test('cordis.patch.yml 不得声明 targetPort（钉死会让自动发现形同�
   assert.match(patch, /^[ \t]+targetHost:/m, 'targetHost 仍应显式声明')
   assert.match(patch, /listenPort:\s*3082/, 'listenPort: 3082 不得回退')
 })
-

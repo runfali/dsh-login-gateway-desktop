@@ -9,6 +9,17 @@
 
 下面按 npm 版本记录；两条线还共用一个号的历史里程碑单列在末尾。
 
+## 0.1.2 — 2026-12-27
+
+适配 dsh 桌面端 **0.4.0-rc.1**，只支持 0.4.x 线（旧宿主线不再支持）。
+
+- **兼容声明收窄并修正字段位置**：区间改为 `>=0.4.0-alpha.0 <0.5.0-0`，`peerDependencies["@deepseek-ai/dsh"]` 逐字一致；同时把区间从旧的无消费者嵌套字段 `dsh.engines.dsh` 移到**顶层 `engines.dsh`**——0.4 的 `dsh-app-boot` `evaluatePluginCompatibility` 只读 `manifest.engines.dsh`，此前实际只靠 peer 兜底。下界是同元组预发布边界（pnpm 严格模式接受 `0.4.0` 预发布与 `0.4.x` 正式版）；上界 `<0.5.0-0` 在 pnpm 严格模式与宿主闸（`includePrerelease: true`）下都拒绝 `0.5.0` 预发布与正式版，`0.3.x` 及更早同样拒绝。
+- **令牌获取只保留 0.4 路径**：`resolveDshAuth` 仅经 `webserver/entry-url` 事件取启动令牌；删除 `connection.authenticatedUrl` 旧回退（0.3 起已无此能力）。令牌交换（303 + Set-Cookie）、401 重试与登录后代理行为不变。其他 `entry-url` 监听器同步抛错（Cordis 会聚合重抛）时仍保留已收集到的令牌；`targetHost` 为 IPv6 字面量时 Host/Origin/Cookie 受众统一用带方括号的 authority。
+- **客户端 bundle 精简**：保留对 `connection.isLoopback` 与 `remote.hostFacts.isLoopback` 的修正（0.4 形状不变）；删除已无意义的 `settingsScope`/`configForms` `persistence=memory`→`host` 兜底修复（0.4 的 ConfigForms 无持久化分叉）。
+- **测试**：全部用例改用 `webserver/entry-url` 事件假宿主；新增「旧 connection.authenticatedUrl 不再被采信」、emit 聚合抛错仍取令牌、IPv6 authority、客户端 0.4 形状用例；删除 0.1.5/0.1.7 专属旧测试；supply-chain 版本断言重写为 0.4 线并同时建模 pnpm 严格判定与宿主 `includePrerelease` 判定（接受 0.4.0 预发布与 0.4.x 正式版，拒绝 0.5.0 预发布/正式版与 0.3.x 及更早）。`node --test` 172 通过 / 0 失败 / 0 跳过。
+- **验证**：对隔离的 0.4.0-rc.1 `web` 宿主（临时 `DSH_HOME`，link 本工作树）完成端到端实测：`/setup`、`/login`、首页 `GET /` 由真实 token provider 返回 `303 + Set-Cookie: dsh-auth-*`，随后带两枚 Cookie 的首页返回带注入脚本的 `200` HTML 且 `__DSH_BOOT__` 含本插件 client 模块，`/api` 探测由 `401` 变为 `404`；`node --test` 连真实桌面宿主 `DSH_DESKTOP_HOST_PORT=9729` 共 172 通过 / 0 失败 / 0 跳过。运行中的桌面端未重启，仍加载旧 0.1.1。
+- **文档**：README 中英文兼容章节更新为 0.4 说明。
+
 ## 0.1.1 — 2026-12-14
 
 - **README 双语**：英文主版 `README.md`（顶部 `[English | 简体中文]` 切换链接，正文零中文）+ 简体中文版 `README.zh-CN.md` 双份互链；`package.json` 的 `files` 白名单新增中文版，`description` 改英文一句话定位。

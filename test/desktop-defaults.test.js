@@ -6,8 +6,8 @@
  *   - 入口监听 0.0.0.0:3082（web 端用 3081，两个插件可能同时装在两个 profile 里，
  *     端口撞车会导致后启动的那个 listen EADDRINUSE）；
  *   - 反代目标**自动发现**（null = 运行时读宿主 webServer 的实测端口，兜底 19387），
- *     不是写死 19387——19387 只是 dsh-desktop-host 当前写死的字面量，会被 profile 层
- *     webserver 行覆盖、也会随上游版本漂移（2026-09-27 拍板改为自动发现）。
+ *     不是写死 19387——0.2.1 起 dsh-desktop-host 用 --port 0 由内核分配随机端口，
+ *     19387 只是已失效的旧兜底值（2026-09-27 拍板改为自动发现）。
  *
  * 这组用例把「差别只在默认值」变成不可回退的不变量：改错端口会让插件看起来
  * 启动成功，实际代理到空气或顶掉 web 端门卫。反代目标的发现细节另见
@@ -27,7 +27,7 @@ const pkg = JSON.parse(readFileSync(path.join(root, 'package.json'), 'utf8'))
 
 test('桌面端默认：入口 0.0.0.0:3082，反代目标自动发现（targetPort=null）', () => {
   // 契约变更记录（2026-09-27）：targetPort 默认值从 19387 改为 null（= 自动发现）。
-  // 理由：19387 只是 dsh-desktop-host 写死的字面量，钉死默认值会让插件在
+  // 理由：0.2.1 起宿主用 --port 0 随机端口（旧值 19387 已失效），钉死默认值会让插件在
   // 「端口被 profile 覆盖 / 上游改版本」时静默打到空气（症状=登录成功页面全白）。
   // 兜底 19387 与显式配置的优先级见 test/target-port-discovery.test.js。
   const cfg = resolveConfig({})

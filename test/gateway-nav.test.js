@@ -14,7 +14,7 @@ import assert from 'node:assert/strict'
 import net from 'node:net'
 
 import { dshAuthCookieName } from '../src/proxy.js'
-import { startGateway, startUpstream, request, login, cookieOf } from './helpers.js'
+import { startGateway, startUpstream, request, login, cookieOf, launchTokenServices } from './helpers.js'
 
 const LAUNCH_TOKEN = 'nav-token-xyz'
 const FRESH = 'v1.nav-fresh'
@@ -42,9 +42,7 @@ function fakeDsh(state) {
 test('导航式 401（Accept: text/html）给出可操作指引；接口式 401 文案不变', async () => {
   const state = { seen: [] }
   const up = await startUpstream(fakeDsh(state))
-  const gw = await startGateway({ targetPort: up.port }, true, {
-    connection: { authenticatedUrl: (b) => `${b}/?token=${LAUNCH_TOKEN}` },
-  })
+  const gw = await startGateway({ targetPort: up.port }, true, launchTokenServices(LAUNCH_TOKEN))
   try {
     const jar = cookieOf(await login(gw.port))
     // 无门卫会话的深链导航
@@ -66,9 +64,7 @@ test('导航式 401（Accept: text/html）给出可操作指引；接口式 401 
 test('已登录的深链在门卫侧照常透传（宿主自己的 404/401 语义不变）', async () => {
   const state = { seen: [] }
   const up = await startUpstream(fakeDsh(state))
-  const gw = await startGateway({ targetPort: up.port }, true, {
-    connection: { authenticatedUrl: (b) => `${b}/?token=${LAUNCH_TOKEN}` },
-  })
+  const gw = await startGateway({ targetPort: up.port }, true, launchTokenServices(LAUNCH_TOKEN))
   try {
     const jar = cookieOf(await login(gw.port))
     const cname = dshAuthCookieName(`127.0.0.1:${up.port}`)

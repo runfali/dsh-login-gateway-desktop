@@ -24,8 +24,9 @@ export function freePort() {
 
 /**
  * 假 cordis ctx：收集 effect disposer 与日志。
- * services 可按服务名提供 ctx.get 的答案（如 { connection: {...} } 模拟宿主
- * 浏览器鉴权服务）；不传时 ctx.get 一律返回 undefined，等价于旧版 dsh。
+ * services 可按服务名提供 ctx.get 的答案（如 { webServer: {...} }）；不传时
+ * ctx.get 一律返回 undefined。emit 的 thisArg 作用域过滤 / hook.removed 未建模，
+ * 只按 __listeners[event] 依次调用并复刻「全部执行后聚合抛错」的异常语义。
  */
 export function makeCtx(services = {}) {
   const disposers = []
@@ -49,14 +50,23 @@ export function makeCtx(services = {}) {
         }
         return { info: record('info'), warn: record('warn'), error: record('error'), fatal: record('fatal') }
       },
-      // cordis emit 极简替身：按 _resolve 语义剥 thisArg 与事件名，把其余参数
-      // 原样喂给 listeners[name]；没有则 noop。本插件只用它收集
-      // 'webserver/entry-url' 的 entries 数组（传进来的 webServer 做 thisArg）。
+      // cordis emit 极简替身：剥 thisArg 与事件名，把其余参数原样喂给
+      // listeners[name]。异常语义与 cordis EventsService.emit 对齐：某个监听器
+      // 抛错后继续执行其余监听器（token provider 可能已写入 entries），最后统一
+      // 抛 AggregateError。作用域过滤未建模：假桩假定所有监听器共享根作用域。
       emit(...args) {
         const rest = [...args]
         const thisArg = (typeof rest[0] === 'object' && rest[0] !== null) || typeof rest[0] === 'function' ? rest.shift() : null
         const name = rest.shift()
-        for (const cb of services.__listeners?.[name] ?? []) cb.apply(thisArg, rest)
+        const errors = []
+        for (const cb of services.__listeners?.[name] ?? []) {
+          try {
+            cb.apply(thisArg, rest)
+          } catch (err) {
+            errors.push(err)
+          }
+        }
+        if (errors.length > 0) throw new AggregateError(errors, `emit ${String(name)} failed`)
       },
     },
     logs,
@@ -74,6 +84,24 @@ export function makeCtx(services = {}) {
 
 export function tempDir(prefix = 'gw-test') {
   return mkdtempSync(path.join(tmpdir(), prefix + '-'))
+}
+
+/**
+ * 模拟 dsh 0.4 宿主暴露启动令牌的方式：webServer 服务 + webserver/entry-url
+ * 事件监听器（dsh-host-authentication-token 在 entries 里塞入带 token 的 URL）。
+ * 供 startGateway 的 services 参数使用；extra 可叠加其它假服务（如 webServer.port）。
+ */
+export function launchTokenServices(token, extra = {}) {
+  const listener = (baseUrl, entries) => {
+    const url = new URL(baseUrl)
+    url.searchParams.set('token', token)
+    entries.push({ label: 'dsh web', url: url.toString(), open: true })
+  }
+  return {
+    webServer: {},
+    ...extra,
+    __listeners: { 'webserver/entry-url': [listener] },
+  }
 }
 
 function waitForPort(port, host = '127.0.0.1', timeoutMs = 3000) {

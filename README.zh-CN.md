@@ -26,7 +26,7 @@ dsh Desktop 的宿主进程（`dsh-desktop-host` 拉起）只监听回环地址�
 > - 防火墙放行用的是 Windows 专用命令（`New-NetFirewallRule`），Linux/macOS 需自行等效配置；
 > - `nativeOpenAvailable()` 的原生"在应用中打开"分支只在 Windows 上验证过；
 > - 证书路径、令牌文件路径的写法按 Windows 习惯给出（`%USERPROFILE%`、盘符），其它平台需换成 POSIX 路径；
-> - 全部 185 个测试用例的实测环境是 Windows + Node 24。
+> - 全部 172 个测试用例的实测环境是 Windows + Node 24（其中 3 个连接真实宿主的用例需要设 `DSH_DESKTOP_HOST_PORT`，不设则显示为 skipped）。
 >
 > 在其它平台使用前，请先跑 `node --test` 并自行验证局域网访问链路。
 
@@ -218,8 +218,8 @@ profile 配置是**加载期**读取的，改完必须重启桌面端才生效�
    浏览器。令牌只出现在门卫→宿主这一跳，不进入任何下发给浏览器的内容。
 3. **HTML 注入**：经非 loopback 的 `http://` 页面访问时浏览器处于**非安全上下文**，
    `crypto.randomUUID` 不存在，dsh 客户端会启动即崩。门卫在反代 HTML 时注入 polyfill；
-   同时注入「改密 / 退出」悬浮栏，并修正 dsh 的 loopback 判定（否则设置页会退化成内存
-   持久化，改了不生效且不报错）。
+   同时注入「改密 / 退出」悬浮栏，并修正 dsh 的 loopback 判定，让 dsh 客户端把经门卫的
+   会话当作本机访问。
 
 ---
 
@@ -271,7 +271,7 @@ dsh 自身的界面语言不归门卫管——门卫只翻译它自己产出的�
 | `sessionTtlHours` | `24` | 登录会话有效期 |
 | `maxLoginAttempts` | `5` | 单维度失败上限 |
 | `lockMinutes` | `5` | 触发上限后的锁定时长 |
-| `clientLoopbackTrust` | `true` | 注入 loopback 信任补丁（设置持久化必需） |
+| `clientLoopbackTrust` | `true` | 注入 loopback 信任补丁（让 dsh 客户端把经门卫的会话当作本机访问） |
 | `settingsFileDownload` | `true` | 暴露 `/__gateway/settings.yaml` 下载路由 |
 | `trustProxy` | `false` | 前置反代时置 true 才信 `X-Forwarded-For` |
 | `tls` | 无 | 自带 HTTPS：`{ enabled: true, certPath, keyPath }`。启用后自动开 `secureCookie`（Cookie 带 Secure）并下发 HSTS；证书读不到会**显式启动失败**（fail-fast），不会静默退回明文 |
@@ -286,7 +286,7 @@ dsh 自身的界面语言不归门卫管——门卫只翻译它自己产出的�
 | 其他电脑连不上 | 防火墙没放行 3082；或门卫没起（看宿主日志里的 `外部入口已启动`） |
 | 登录后页面白屏 | 宿主没在跑：确认 dsh Desktop 开着，`netstat -ano | findstr LISTENING` 里有宿主进程在听回环端口。**0.2.1 起宿主端口是随机的**（`--port 0`），别按 19387 找 |
 | 登录后 `502` | 反代目标不可达。看启动日志 `外部入口已启动…反代至 …`（会标注「自动发现/兜底」），确认它指的端口确实在听；只有日志显示「兜底」时才需要处理 |
-| 设置改了不生效 | `clientLoopbackTrust` 被关掉了，设置页退化成内存持久化 |
+| 设置页表现为远程连接 | `clientLoopbackTrust` 被关掉了，loopback 补丁没有注入 |
 | 页面能开但交互报错 | 非安全上下文缺 `crypto.randomUUID`：确认 HTML 注入没被前置反代剥掉 |
 | 开了 tls 后端口连不上 | 证书路径写错或文件不可读（启动会 fail-fast 报错）；确认是否同时起了别的服务占端口 |
 | 浏览器报证书无效 | 自签证书未被信任，或 SAN 里没有你地址栏用的那个地址（IP/域名不匹配）。重签并把 SAN 写全，或把 `gateway-cert.pem` 导入受信任根存储 |
@@ -309,139 +309,52 @@ dsh 自身的界面语言不归门卫管——门卫只翻译它自己产出的�
 
 ## 版本兼容
 
-插件在 `package.json` 中声明了 `dsh.engines.dsh` 与 `peerDependencies["@deepseek-ai/dsh"]`
-（均为 `>=0.1.7-alpha.0 <0.1.8 || >=0.2.0-alpha.0 <0.3.0 || >=0.2.1-alpha.0 <0.3.0 || >=0.2.2-alpha.0 <0.3.0 || >=0.3.0-alpha.0 <0.4.0`）与 `engines.node`（`^22.19.0 || >=24.0.0`）。
+插件在 `package.json` 中声明了顶层 `engines.dsh`（0.4 的 `evaluatePluginCompatibility` 真正读取的字段）
+与 `peerDependencies["@deepseek-ai/dsh"]`（均为 `>=0.4.0-alpha.0 <0.5.0-0`）与 `engines.node`
+（`^22.19.0 || >=24.0.0`）。
 
-> **两条版本线（2026-12-14 起解耦）**：git tag 对齐所适配的 dsh 宿主版本（`v0.3.0-rc.1` …），
+> **两条版本线（2026-12-14 起解耦）**：git tag 对齐所适配的 dsh 宿主版本（`v0.4.0-rc.1` …），
 > `package.json` 的 `version` 是本插件自己的语义化版本（npm 上装到的是这一条）。
-> 例如 tag `v0.3.0-rc.1` 对应的 npm 版本是 `0.1.0`，两者不再逐字相等。
+> npm `0.1.2` 是适配 dsh 0.4 的版本。
 
-> **闸的读取顺序（0.2.1-rc.3 起）**：判定函数**有 `engines.dsh` 就只读它**，没有才读
-> `peerDependencies` 里 `@deepseek-ai/dsh*` 的条目——两者都改是为了哪边生效都不输。
-> 判定带 `includePrerelease: true`（纯比较器），而 pnpm 安装期是严格 semver——预发布版必须有**同元组**
-> 预发布下界才被满足，所以 0.1.7-`rc.*`、0.2.0-`rc.*`、0.2.1-`rc.*`、0.2.2-`rc.*`、0.3.0-`rc.*` 各有自己的 clause。
-> 上界 `<0.4.0` 让未来的 `0.4.0-*` 必须先验证再放行（注意纯比较器下 `<0.4.0` 会放行 `0.4.0` 的预发布）。
+> **范围收窄（2026-12-27）**：本版本**只支持 dsh 0.4.x**，更早的宿主线（0.1.x / 0.2.x / 0.3.x）
+> 不再支持。声明的区间是 `>=0.4.0-alpha.0 <0.5.0-0`。下界 `>=0.4.0-alpha.0` 是**同元组**预发布
+> 下界，因此 pnpm 安装期的严格 semver 会接受 `0.4.0` 预发布与 `0.4.x` 正式版（如 `0.4.0-rc.1`），
+> 但会拒绝其它元组的预发布（如 `0.4.1-rc.1`）；宿主闸使用 `includePrerelease: true`，因此也会放行
+> 这类 `0.4.x` 预发布。上界 `<0.5.0-0` 是 `0.5.0` 可能存在的最小预发布，在 pnpm 严格模式与宿主闸
+> （`includePrerelease`）下都拒绝全部 `0.5.0` 预发布与 `0.5.0+`。两个字段保持逐字一致：宿主闸有
+> `engines.dsh` 时只读它，否则回退读全部 `@deepseek-ai/dsh*` peer。
 
 | dsh 桌面运行时 | 状态 |
 | --- | --- |
-| `0.1.5-*` / `0.1.6-*` 及更早 | ❌ 不支持（契约收窄，见下） |
-| `0.1.7-alpha.0` ~ `0.1.7-rc.*` | ✅ 正常工作 |
-| `0.2.0-alpha.0` ~ `0.2.0-rc.*` | ✅ 正常工作 |
-| `0.2.1-alpha.0` ~ `0.2.1-rc.*` | ✅ 正常工作；真机闸放行 + 对真实宿主实测通过（见下） |
-| `0.2.2-alpha.0` ~ `0.2.2-rc.*` | ✅ 正常工作；真机闸 PASS + 契约逐条复核零漂移（见下） |
-| `0.3.0-alpha.0` ~ `0.3.0-rc.*` | ✅ **当前适配目标**；真机闸 PASS；令牌取法已按 0.3 的 `entry-url` 事件适配（见下） |
+| `0.4.0` 预发布与 `0.4.x` 正式版 | ✅ **当前适配目标**（按 `0.4.0-rc.1` 实测） |
+| 非 `0.4.0-*` 的 `0.4.x` 预发布 | ⚠️ 宿主闸（`includePrerelease`）放行，pnpm 严格安装拒绝 |
+| `0.5.0` 预发布、`0.5.0` 及以后 | ❌ 不支持（两种判定都拒绝） |
+| `0.3.x` 及更早 | ❌ 不支持（声明已收窄，历史见 CHANGELOG） |
 
-> 契约收窄（2026-09-27）：桌面运行时基线是 0.1.7-rc.2，旧线不再支持。保留 `>=0.1.5-` 段会让
-> pnpm 把 `@deepseek-ai/dsh` 解析到 `0.1.5-rc.3` 并装进本仓 `node_modules`（实测发生过）。
+### dsh 0.4.0-rc.1 适配结论（2026-12-27）
 
-### dsh 0.2.1-rc.2 适配结论（2026-10-19）
+对桌面端 `D:\DeepSeek Harness`（`app.asar/dsh/package.json` 的 `version` = **0.4.0-rc.1**，
+`@deepseek-ai/dsh` 同为 0.4.0-rc.1，Cordis 4.3.0）做了 asar 源码逐条复核。结论：
 
-对桌面端 `D:\DeepSeek Harness`（`DeepSeek Harness.exe` `FileVersion 0.2.1-rc.2`）做了
-asar 解包源码比对 + **真机闸实测 + 真实宿主端到端实测**，要点：
-
-- **⚠️ 反代目标端口不再是固定值（本轮唯一的破坏性变更）**：0.2.0 及更早的
-  `dsh-desktop-host/lib/index.js` 硬编码 `args: ["--no-open", "--port", "19387"]`；
-  **0.2.1 起改为 `--port 0`**（由内核分配随机端口，本机实测 `32489`），
-  `19387` 在整个 app.asar 中已**搜不到**。插件依赖的「优先读宿主 `webServer` 实测端口」
-  恰好正中要害——这也是它能在 0.2.1 上照常工作的原因；但**兜底值 19387 已彻底失效**，
-  任何钉死该端口的配置都会表现为「登录成功但页面全白」。
-  `test/desktop-live-host.test.js` 已改为**运行时发现**宿主端口（`DSH_DESKTOP_HOST_PORT`
-  → `DSH_WEB_URL` → 历史端口兜底），不再硬编码——否则该组用例会在 0.2.1 上**静默 SKIP**（实测踩过）。
-- **兼容区间补 0.2.1 段**：用宿主自带的 `evaluatePluginCompatibility` 实测——**旧区间
-  `… || >=0.2.0-alpha.0 <0.3.0` 在 0.2.1-rc.2 下同样 PASS**（宿主闸带 `includePrerelease`，
-  `<0.3.0` 会放行 0.2.1-rc.2），所以这不是「不补就加载不了」。补的理由是 **pnpm 安装期
-  的严格 semver 会拒**（`0.2.1-rc.2` 判定为 `strict=false / host=true`）——安装期与启动期分叉，
-  补上后两个模式一致为 `true`。反向对照：`>=0.1.7-alpha.0 <0.1.8` 被宿主闸拒（REJECT）。
-- **新增 Host/Origin 信任围栏，且「改写三头」方案依然必需且有效**：
-  0.2.1 的 `dsh-client-connection` 引入 `isTrustedApiRequest()`，对每个 `/api` 请求校验
-  Host（须为 loopback / bind 地址 / 显式 `trustedHosts`）与 `Origin` 同源、拒绝 `Sec-Fetch-Site: cross-site`。
-  **实测**（直打宿主）：非 loopback Host → `403 forbidden`；loopback Host → `401 unauthorized`。
-  门卫把 Host/Origin 改写为 loopback 形态后正常过栅栏（经门卫拿 401 而非 403）。
-- **浏览器鉴权契约零漂移**：`authenticatedUrl(baseUrl)`、`COOKIE_PREFIX = "dsh-auth-"`、
-  `303` 令牌交换、401 文案全部与 0.1.7/0.2.0 逐字一致（`sessionCookie` 仅新增可选 `secure` 形参，
-  默认 `false` 时输出与旧版逐字相同）。
-- **client bundle 无需改动**：`configForms` 服务、`remote.$host.isLoopback` / `hostFacts`
-  （缓存键仍是 `home`）、`__ModuleLoader__.load({id, factory})` 形状均未变。
-  `dsh-client-ui-settings` 0.2.1 移除了 `persistence` 字段（settings 不再有 memory/host 分叉），
-  本插件的兜底修复按 `owner.persistence !== undefined || owner.mirror` 门控，**遇到该字段缺失时
-  自动跳过**，属预期行为、非故障。
-
-测试：`node --test`（**185 例全绿、0 跳过**，含 3 例 `desktop-live-host` 对**真实运行中的
-0.2.1-rc.2 桌面宿主**实测：直连 401 基线、门卫改写 Host 后过栅栏、响应字节一致）。
-
-### dsh 0.2.2-rc.1 适配结论（2026-11-06）
-
-对桌面端 `D:\DeepSeek Harness`（`app.asar/dsh/package.json` 的 `version` = **0.2.2-rc.1**）做了
-asar 解包源码逐条复核 + **宿主自带 `evaluatePluginCompatibility` 真闸实测**。
-结论：**`src/`、`lib/client.js` 与 `cordis.patch.yml` 零改动**，改动只在声明面与守护测试。
-
-- **判定闸坐标又漂了，但语义没变**：0.2.2-rc.1 在 `dsh-app-boot/lib/index.js:1097-1116`
-  （`unmetRequirements()`）：顶层 `engines.dsh` 存在则它单独判定，否则逐条判 `@deepseek-ai/dsh*`
-  的 peer；`:1094` 的 `satisfies` 仍带 `{ includePrerelease: true }`，`:1129` 的
-  `evaluatePluginCompatibility` 返回 `undefined` = PASS。**每版都要重 grep，别引旧行号**。
-- **补 0.2.2 段的真实理由是「装不上」，不是「加载被拒」**（实测数据）：
-  旧区间 `… || >=0.2.1-alpha.0 <0.3.0` 在宿主闸下判 `0.2.2-rc.1` → **PASS**
-  （`includePrerelease` 放过 `<0.3.0` 的预发布），但 **pnpm 严格模式 → `false`**。
-  补段后两种模式一致为 `true`；反向对照 `0.3.0` → 宿主闸 **REJECT**（真负例）。
-- **反代目标端口仍然必须自动发现**：`dsh-desktop-host/lib/index.js:449-455` 依旧写
-  `args: ["--no-open", "--host", "127.0.0.1", "--port", "0"]`；`dsh-host-webserver/lib/index.js:335`
-  `super(ctx, "webServer")`、`:342` 的 `port` getter 取 `server.address().port` 实测值——
-  插件读 `ctx.get('webServer').port` 的路径未变。
-- **Host/Origin 信任围栏语义未变**（`dsh-client-connection/lib/index.js:240-249`
-  `isTrustedApiRequest`）：Host 须为 loopback / `trustedHosts` / bind 地址，拒绝
-  `Sec-Fetch-Site: cross-site`，`Origin` 存在时须与 Host 同源。门卫的「改写三头」方案照旧有效。
-- **浏览器鉴权契约零漂移**：`COOKIE_PREFIX = "dsh-auth-"` + `cookieName(authority)` =
-  `base64url(sha256(authority))`（`:335-337`）；`requestAudience()`（`:307-316`）在
-  **HTTP 监听器下仍取 `host`**（只有 `secure` 才取 `origin`），而门卫→宿主这一跳是 http，
-  故按 `targetHost:targetPort` 反推 cookie 名的逻辑成立；`authenticatedUrl()`（`:440-444`）
-  仍只加 `token` 查询参数，`:458-470` 仍是「`GET /` + 单个 token → 303 + 铸 cookie」。
-- **client 侧形状未变**：`dsh-api-gateway/lib/client.browser.js:1661-1667` 的 `$host` 仍是
-  `{ home, isLoopback }` 且缓存键仍是 `home`；`dsh-client-connection/lib/client.browser.js:1421-1424`
-  的 connection handle 仍是字面量对象（`isLoopback` 可写）；`window.__ModuleLoader__` 仍在
-  `dsh-client-modules` 里。`dsh.client` manifest 的 `platform: web` / `inject` / `immediately`
-  三键继续被识别。
-- **测试**：`node --test` **185 例全绿、0 跳过**（其中 3 例 `desktop-live-host` 打的是
-  **正在运行的 0.2.2-rc.1 桌面宿主**——`DSH_WEB_URL=http://127.0.0.1:29693`，随机端口；
-  直连基线 401、经门卫拿 401 而非 403、响应逐字节一致）。`test/supply-chain.test.js` 新增 0.2.2 段守护
-  （engines 正则 + 判定表行 `0.2.2-alpha.0` / `0.2.2-rc.1` / `0.2.2`），并补一条
-  **严格模式专用**负例 `0.3.0-alpha.0`（宿主闸模式下它会 PASS，注释已写明）。
-  **变异测试**：把两串区间改回旧值 → 3 条守护当场变红，恢复后全绿。
-
-### dsh 0.3.0-rc.1 适配结论（2026-12-14）
-
-对桌面端 `D:\DeepSeek Harness`（`app.asar/dsh/package.json` 的 `version` = **0.3.0-rc.1**，
-`@deepseek-ai/dsh` 同为 `0.3.0-rc.1`，Cordis 4.2.0）做了 asar 源码逐条复核 +
-**宿主自带 `evaluatePluginCompatibility` 真闸实测**。结论：**有一处真断点**（令牌取法），
-其余契约零漂移。
-
-- **判定闸坐标**：0.3.0-rc.1 在 `dsh-app-boot/lib/index.js:7965-8024`
-  （`evaluatePluginCompatibility`）：有 `engines.dsh` 就只用它，否则逐条判
-  `@deepseek-ai/dsh*` peer；`satisfies`（`:7989-7990`）仍带 `{ includePrerelease: true }`。
-  旧区间 `… <0.3.0` 在其下判 `0.3.0-rc.1` 靠预发布侥幸 **PASS**，但 `0.3.0` 正式版
-  与 pnpm 严格模式双双 REJECT——补 `>=0.3.0-alpha.0 <0.4.0` 段消除分叉。
-- **⚠️ 唯一真断点：启动令牌取不到（`connection.authenticatedUrl` 已删除）**。
-  0.3.0 的 `HostConnectionService`（`dsh-client-connection/lib/index.js:359` 起）
-  已无 `authenticatedUrl` 方法；令牌改由 `dsh-host-authentication-token`
-  在 `webserver/entry-url` 事件里塞进 entries（`:1251-1257`，`authenticatedUrl` 现在是
-  该包内部 `BrowserAuth` 的方法）。门卫旧路恒返回 null → 首页导航永不交换 →
-  远端浏览器恒 401。本仓已适配：`resolveDshAuth` 先经
-  `ctx.emit(webServer, 'webserver/entry-url', baseUrl, entries)` 收集 entries，
-  按官方 `tokenLoginUrl` 的同源过滤（origin + pathname 一致、token 恰一条）摘出令牌；
-  旧路 `connection.authenticatedUrl` 保留兜底——按能力分叉，不按版本号分叉。
-- **端口自动发现不变**：`dsh-host-webserver` 仍 `super(ctx, "webServer")`，
-  `port` getter（`:346-348`）仍返回 `listenedPort`。
-- **围栏与 cookie 名不变**：`requestAudience` 在 HTTP 监听器下仍取 `host`
-  （`dsh-host-authentication-token/lib/index.js:76-85`），`cookieName(authority)` 仍是
-  `dsh-auth-` + base64url(sha256)（`:104-105`），303 交换仍在（`:287-314`、`:332-335` 分支）；
-  门卫的「改写三头 + 按 targetPort 反推 cookie 名」照旧成立。
-- **client 侧形状未变**：浏览器端 connection handle 仍是字面量对象（`isLoopback` 可写，
-  由页面 hostname 决定）；`configForms` 服务仍在（`dsh-client-ui-settings`）。
-  `settingsScope` 已不存在，本插件的双名尝试自动跳过，属预期。
-- **测试**：`node --test` **174 例全绿、0 跳过**（新增 `test/token-exchange.test.js` 的
-  0.3 新路用例：connection 无 `authenticatedUrl`、只经事件给令牌时交换仍成功且令牌不下发）；
-  `test/supply-chain.test.js` 新增 0.3.0 段守护 + 判定表行，严格模式负例改为 `0.4.0-alpha.0`。
-  **变异测试**：区间改回旧值 → 守护变红（见提交记录）。
-  活体验收（重启桌面端后经门卫登录打开页面）需重启本机桌面宿主，属交付后验收项，见下。
+- **启动令牌仍走 `webserver/entry-url` 事件**：`dsh-web-app` 仍无条件挂载 `dsh-host-authentication-token`
+  （其 `cordis.patch.yml` 插入），并仍 emit `webserver/entry-url`；`resolveDshAuth` 里 0.3 引入的取令牌路径照常生效。
+  旧的 `connection.authenticatedUrl` 兜底已删除——插件只信该事件。
+- **桌面端额外认证**：桌面宿主额外注册 `DesktopAuthentication`（Cookie `dsh-desktop-session` 换 owner peer），
+  与启动令牌 provider 相互独立，不影响门卫的令牌交换。
+- **client bundle**：0.4 的 `$host` getter 仍按 home 缓存 `{ home, isLoopback }`（`dsh-api-gateway`），
+  浏览器端 connection handle 的 `isLoopback` 仍可写——对 `connection.isLoopback` 与
+  `remote.hostFacts.isLoopback` 的两处修正继续有效。`settingsScope` 已不存在，
+  `configForms` 不再带 `persistence`/`mirror`，旧的持久化兜底修复已随之删除。
+- **测试**：`node --test` **172 例全绿、0 失败**（3 个真实宿主用例未设 `DSH_DESKTOP_HOST_PORT` 时跳过；删除 0.1.5/0.1.7 专属旧用例；
+  全部用例改为经 `webserver/entry-url` 监听器假宿主提供令牌；supply-chain 守护同时建模 pnpm
+  严格判定与宿主 `includePrerelease` 判定）。
+- **活体验收**：已对运行本工作树代码的隔离 0.4.0-rc.1 `web` 宿主完成端到端验证（临时 `DSH_HOME` profile）：
+  网关 `/setup` → `/login` → `GET /` 收到真实 token provider 返回的 `303 + Set-Cookie: dsh-auth-*`
+  → 带两枚 Cookie 的 `GET /` 返回 `200` HTML，含注入的 polyfill、退出栏、loopback 补丁，`__DSH_BOOT__`
+  中包含本插件 client 模块 → `/api` 探测从 `401` 变成 `404`（鉴权已通过），`/index.html` 返回 `200`。
+  本机运行中的桌面端**尚未重启**，仍在加载旧版 0.1.1（重启前基线：其网关在 3082 的 HTTPS 下可返回登录页）；
+  让真实桌面加载 0.1.2 仍属手工重启验收项。
 
 ## 开发
 

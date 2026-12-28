@@ -33,7 +33,7 @@ Zero runtime dependencies (Node.js built-in modules only), Node 22+ ESM.
 > - the `nativeOpenAvailable()` "open in app" branch is verified on Windows only;
 > - certificate and token file paths are written in Windows style (`%USERPROFILE%`, drive letters);
 >   other platforms need POSIX paths;
-> - all 185 test cases ran on Windows + Node 24.
+> - all 172 test cases ran on Windows + Node 24 (the three live-host cases need `DSH_DESKTOP_HOST_PORT`; without it they are reported as skipped).
 >
 > Before using it on another platform, run `node --test` yourself and verify the LAN access path.
 
@@ -247,8 +247,7 @@ Three key points:
 3. **HTML injection**: over non-loopback `http://` the browser is in a **non-secure context**, where
    `crypto.randomUUID` does not exist and the dsh client crashes on startup. The gateway injects a polyfill
    while proxying HTML; it also injects the "change password / sign out" floating bar and fixes dsh's
-   loopback detection (otherwise the settings page degrades to in-memory persistence: changes silently
-   do not stick, and nothing errors).
+   loopback detection so the client treats a gateway session as a local one.
 
 ---
 
@@ -306,7 +305,7 @@ Note: a patch **replaces the whole `config` block** — write every item you wan
 | `sessionTtlHours` | `24` | Login session lifetime |
 | `maxLoginAttempts` | `5` | Per-dimension failure cap |
 | `lockMinutes` | `5` | Lockout duration once the cap is hit |
-| `clientLoopbackTrust` | `true` | Inject the loopback-trust patch (required for settings persistence) |
+| `clientLoopbackTrust` | `true` | Inject the loopback-trust patch (makes the dsh client treat a gateway session as loopback) |
 | `settingsFileDownload` | `true` | Expose the `/__gateway/settings.yaml` download route |
 | `trustProxy` | `false` | Set to `true` only behind a fronting reverse proxy that you trust `X-Forwarded-For` from |
 | `tls` | none | Built-in HTTPS: `{ enabled: true, certPath, keyPath }`. Enabling it auto-enables `secureCookie` (cookies get `Secure`) and sends HSTS; an unreadable certificate **fails startup loudly** (fail-fast) instead of silently falling back to plaintext |
@@ -321,7 +320,7 @@ Note: a patch **replaces the whole `config` block** — write every item you wan
 | Other computers cannot connect | Firewall does not allow 3082; or the gateway is not up (look for `external entry started` in the host log) |
 | Blank page after login | Host is not running: make sure dsh Desktop is open and a host process is listening on a loopback port (`netstat -ano \| findstr LISTENING`). **Since 0.2.1 the host port is random** (`--port 0`) — do not look for 19387 |
 | `502` after login | Reverse-proxy target unreachable. Check the startup log (`external entry started… proxying to …`, which labels "auto-discovery/fallback"); confirm that port really is listening; only act if the log says "fallback" |
-| Settings changes do not stick | `clientLoopbackTrust` was turned off; the settings page degraded to in-memory persistence |
+| Settings page behaves like a remote connection | `clientLoopbackTrust` was turned off; the loopback patch was not injected |
 | Page loads but interactions error | Missing `crypto.randomUUID` in a non-secure context: check that the fronting proxy did not strip the HTML injection |
 | Port unreachable after enabling TLS | Wrong certificate path or unreadable file (startup fails fast with an error); also check whether another service took the port |
 | Browser rejects the certificate | Self-signed cert not trusted, or the SAN does not cover the address in the address bar (IP/domain mismatch). Re-issue with a complete SAN, or import `gateway-cert.pem` into the trusted root store |
@@ -347,151 +346,59 @@ Note: a patch **replaces the whole `config` block** — write every item you wan
 
 ## Version compatibility
 
-The plugin declares `dsh.engines.dsh` and `peerDependencies["@deepseek-ai/dsh"]` in `package.json`
-(both `>=0.1.7-alpha.0 <0.1.8 || >=0.2.0-alpha.0 <0.3.0 || >=0.2.1-alpha.0 <0.3.0 || >=0.2.2-alpha.0 <0.3.0 || >=0.3.0-alpha.0 <0.4.0`)
-and `engines.node` (`^22.19.0 || >=24.0.0`).
+The plugin declares top-level `engines.dsh` (the field dsh 0.4's `evaluatePluginCompatibility`
+actually reads) and `peerDependencies["@deepseek-ai/dsh"]` in `package.json`
+(both `>=0.4.0-alpha.0 <0.5.0-0`) and `engines.node` (`^22.19.0 || >=24.0.0`).
 
 > **Two version lines (decoupled on 2026-12-14)**: the git tag aligns with the adapted dsh host version
-> (`v0.3.0-rc.1` …), while `package.json`'s `version` is this plugin's own semver (what npm installs).
-> For example, tag `v0.3.0-rc.1` corresponds to npm version `0.1.0`; the two are no longer identical strings.
+> (`v0.4.0-rc.1` …), while `package.json`'s `version` is this plugin's own semver (what npm installs).
+> npm `0.1.2` is the release adapted to dsh 0.4.
 
-> **Gate read order (since 0.2.1-rc.3)**: the verdict function reads `engines.dsh` **only** when it exists,
-> otherwise it reads the `@deepseek-ai/dsh*` entries in `peerDependencies` — both fields are edited so
-> neither path loses. The verdict uses `includePrerelease: true` (a pure comparator), while pnpm's install-time
-> check is strict semver, where a prerelease needs a **same-tuple** prerelease lower bound — so
-> 0.1.7-`rc.*`, 0.2.0-`rc.*`, 0.2.1-`rc.*`, 0.2.2-`rc.*` and 0.3.0-`rc.*` each carry their own clause.
-> The `<0.4.0` upper bound forces future `0.4.0-*` releases to be verified before being let in
-> (note: under a pure comparator `<0.4.0` also admits `0.4.0` prereleases).
+> **Scope narrowing (2026-12-27)**: this release targets dsh **0.4.x only**; older host lines
+> (0.1.x / 0.2.x / 0.3.x) are no longer supported. The declared range is
+> `>=0.4.0-alpha.0 <0.5.0-0`. The `>=0.4.0-alpha.0` lower bound is a **same-tuple** prerelease
+> bound, so pnpm's strict install-time semver accepts `0.4.0` prereleases and `0.4.x` stable releases
+> (e.g. `0.4.0-rc.1`), while rejecting prereleases of other tuples such as `0.4.1-rc.1`. The host gate
+> uses `includePrerelease: true` and therefore also admits those `0.4.x` prereleases. The upper bound
+> `<0.5.0-0` is the smallest possible `0.5.0` prerelease; it rejects every `0.5.0` prerelease and
+> `0.5.0+` under **both** pnpm's strict check and the host gate. Both fields stay byte-identical: the
+> host gate reads `engines.dsh` when present and otherwise falls back to the `@deepseek-ai/dsh*` peer entries.
 
 | dsh desktop runtime | Status |
 | --- | --- |
-| `0.1.5-*` / `0.1.6-*` and earlier | ❌ unsupported (contract narrowed; see below) |
-| `0.1.7-alpha.0` ~ `0.1.7-rc.*` | ✅ works |
-| `0.2.0-alpha.0` ~ `0.2.0-rc.*` | ✅ works |
-| `0.2.1-alpha.0` ~ `0.2.1-rc.*` | ✅ works; real-machine gate passed + end-to-end against a real host (see below) |
-| `0.2.2-alpha.0` ~ `0.2.2-rc.*` | ✅ works; real-machine gate PASS + contract re-verified line by line with zero drift (see below) |
-| `0.3.0-alpha.0` ~ `0.3.0-rc.*` | ✅ **current adaptation target**; real-machine gate PASS; token acquisition adapted to 0.3's `entry-url` event (see below) |
+| `0.4.0` prereleases and `0.4.x` stable | ✅ **current adaptation target** (verified against `0.4.0-rc.1`) |
+| `0.4.x` prereleases other than `0.4.0-*` | ⚠️ admitted by the host gate (`includePrerelease`) but rejected by pnpm strict install |
+| `0.5.0` prereleases, `0.5.0` and later | ❌ unsupported (rejected by both checks) |
+| `0.3.x` and earlier | ❌ unsupported (declaration narrowed; see CHANGELOG) |
 
-> Contract narrowing (2026-09-27): the desktop runtime baseline is 0.1.7-rc.2; older lines are no longer
-> supported. Keeping a `>=0.1.5-` clause makes pnpm resolve `@deepseek-ai/dsh` to `0.1.5-rc.3` into this repo's
-> `node_modules` (this actually happened).
+### dsh 0.4.0-rc.1 adaptation notes (2026-12-27)
 
-### dsh 0.2.1-rc.2 adaptation notes (2026-10-19)
+Source-level comparison inside `D:\DeepSeek Harness` (`app.asar/dsh/package.json` `version` = **0.4.0-rc.1**,
+`@deepseek-ai/dsh` 0.4.0-rc.1, Cordis 4.3.0). Summary:
 
-Source-level comparison inside the desktop app.asar (`D:\DeepSeek Harness`, exe `FileVersion 0.2.1-rc.2`)
-+ **real-machine gate test + end-to-end test against a real host**. Key points:
-
-- **⚠️ The proxy target port is no longer fixed (the one breaking change of this round)**: 0.2.0 and earlier
-  hardcoded `args: ["--no-open", "--port", "19387"]` in `dsh-desktop-host/lib/index.js`;
-  **since 0.2.1 it is `--port 0`** (the kernel assigns a random port; `32489` was observed on this machine),
-  and `19387` can no longer be found anywhere in app.asar. The plugin's "prefer the host `webServer`'s actual
-  port" behaviour happens to be exactly what saves it — that is why it works unchanged on 0.2.1 — but the
-  **fallback value 19387 is now completely dead**: any config pinning that port shows up as "login succeeds
-  but the page is blank". `test/desktop-live-host.test.js` now **discovers the host port at runtime**
-  (`DSH_DESKTOP_HOST_PORT` → `DSH_WEB_URL` → historical-port fallback) instead of hardcoding it — otherwise
-  the suite silently SKIPs on 0.2.1 (this happened in practice).
-- **Compatibility range gains the 0.2.1 clause**: tested with the host's own `evaluatePluginCompatibility` —
-  the old range `… || >=0.2.0-alpha.0 <0.3.0` **also PASSes for 0.2.1-rc.2** (the host gate uses
-  `includePrerelease`, and `<0.3.0` admits the 0.2.1-rc.2 prerelease), so this is not a "won't load without
-  it" fix. The real reason is that **pnpm's strict install-time semver rejects** it (`0.2.1-rc.2` judges
-  `strict=false / host=true`) — install time and load time disagree; adding the clause makes both modes `true`.
-  Reverse control: `>=0.1.7-alpha.0 <0.1.8` is REJECTed by the host gate.
-- **New Host/Origin trust fence, and the "rewrite three headers" approach remains necessary and effective**:
-  0.2.1's `dsh-client-connection` introduces `isTrustedApiRequest()`, validating every `/api` request's Host
-  (must be loopback / a bind address / an explicit `trustedHosts`) and same-origin `Origin`, rejecting
-  `Sec-Fetch-Site: cross-site`. **Tested** (directly against the host): non-loopback Host → `403 forbidden`;
-  loopback Host → `401 unauthorized`. The gateway's Host/Origin rewrite to loopback form passes the fence
-  normally (401 through the gateway, not 403).
-- **Browser-auth contract has zero drift**: `authenticatedUrl(baseUrl)`, `COOKIE_PREFIX = "dsh-auth-"`, the
-  `303` token exchange and the 401 wording are all byte-identical to 0.1.7/0.2.0 (`sessionCookie` only gained
-  an optional `secure` parameter; with the default `false` its output is byte-identical to the old version).
-- **Client bundle needs no changes**: the `configForms` service, `remote.$host.isLoopback` / `hostFacts`
-  (cache key still `home`), and the `__ModuleLoader__.load({id, factory})` shape are all unchanged.
-  `dsh-client-ui-settings` removed the `persistence` field in 0.2.1 (settings no longer fork into memory/host),
-  and this plugin's fallback repair is gated on `owner.persistence !== undefined || owner.mirror`, so it
-  **automatically skips when the field is absent** — expected behaviour, not a fault.
-
-Tests: `node --test` (**185 cases, all green, 0 skipped**, including 3 `desktop-live-host` cases against the
-**real running 0.2.1-rc.2 desktop host**: direct-connection 401 baseline, Host rewrite passing the fence,
-byte-identical responses).
-
-### dsh 0.2.2-rc.1 adaptation notes (2026-11-06)
-
-Line-by-line source re-verification inside `D:\DeepSeek Harness` (the desktop app.asar's `dsh/package.json`
-`version` = **0.2.2-rc.1**) + **real-gate testing with the host's own `evaluatePluginCompatibility`**. Conclusion:
-**`src/`, `lib/client.js` and `cordis.patch.yml` needed zero changes** — changes landed only in the declaration
-surface and the guard tests.
-
-- **The gate's coordinates drifted again, semantics unchanged**: 0.2.2-rc.1 sits at
-  `dsh-app-boot/lib/index.js:1097-1116` (`unmetRequirements()`): a top-level `engines.dsh` is judged alone when
-  present, otherwise each `@deepseek-ai/dsh*` peer is judged; `satisfies` at `:1094` still carries
-  `{ includePrerelease: true }`, and `evaluatePluginCompatibility` at `:1129` returns `undefined` = PASS.
-  **Re-grep every version; never cite old line numbers.**
-- **The real reason for adding the 0.2.2 clause is "won't install", not "won't load"** (measured): the old
-  range `… || >=0.2.1-alpha.0 <0.3.0` judges `0.2.2-rc.1` as **PASS** under the host gate (`includePrerelease`
-  lets `<0.3.0` admit the prerelease) but **pnpm strict mode → `false`**. After adding the clause both modes
-  agree on `true`; reverse control `0.3.0` → host gate **REJECT** (a true negative).
-- **The proxy target port must still be auto-discovered**: `dsh-desktop-host/lib/index.js:449-455` still writes
-  `args: ["--no-open", "--host", "127.0.0.1", "--port", "0"]`; `dsh-host-webserver/lib/index.js:335` calls
-  `super(ctx, "webServer")` and its `:342` `port` getter takes the measured `server.address().port` — the
-  plugin's `ctx.get('webServer').port` path is unchanged.
-- **Host/Origin trust-fence semantics unchanged** (`dsh-client-connection/lib/index.js:240-249`
-  `isTrustedApiRequest`): Host must be loopback / `trustedHosts` / a bind address, `Sec-Fetch-Site: cross-site`
-  is rejected, and an `Origin`, when present, must be same-origin with the Host. The gateway's "rewrite three
-  headers" approach remains effective.
-- **Browser-auth contract has zero drift**: `COOKIE_PREFIX = "dsh-auth-"` + `cookieName(authority)` =
-  `base64url(sha256(authority))` (`:335-337`); `requestAudience()` (`:307-316`) under an **HTTP listener still
-  takes `host`** (only `secure` takes `origin`), and the gateway→host hop is http, so deriving the cookie name
-  from `targetHost:targetPort` still holds; `authenticatedUrl()` (`:440-444`) still only appends the `token`
-  query parameter, and `:458-470` still implements "`GET /` + single token → 303 + mint cookie".
-- **Client-side shapes unchanged**: `$host` in `dsh-api-gateway/lib/client.browser.js:1661-1667` is still
-  `{ home, isLoopback }` with cache key `home`; the connection handle in
-  `dsh-client-connection/lib/client.browser.js:1421-1424` is still a literal object (`isLoopback` writable);
-  `window.__ModuleLoader__` is still in `dsh-client-modules`. The `dsh.client` manifest's `platform: web` /
-  `inject` / `immediately` keys are still recognized.
-- **Tests**: `node --test` **185 cases, all green, 0 skipped** (3 `desktop-live-host` cases hit the **running
-  0.2.2-rc.1 desktop host** — `DSH_WEB_URL=http://127.0.0.1:29693`, a random port; direct baseline 401, 401
-  (not 403) through the gateway, byte-identical responses). `test/supply-chain.test.js` gains 0.2.2-clause guards
-  (engines regex + verdict-table rows `0.2.2-alpha.0` / `0.2.2-rc.1` / `0.2.2`), plus a **strict-mode-only**
-  negative `0.3.0-alpha.0` (it PASSes under the host-gate mode; the comment says so).
-  **Mutation test**: reverting both range strings to their old values turned 3 guards red on the spot; restored, all green.
-
-### dsh 0.3.0-rc.1 adaptation notes (2026-12-14)
-
-Line-by-line source re-verification inside `D:\DeepSeek Harness` (the desktop app.asar's `dsh/package.json`
-`version` = **0.3.0-rc.1**, `@deepseek-ai/dsh` also `0.3.0-rc.1`, Cordis 4.2.0) + **real-gate testing with the
-host's own `evaluatePluginCompatibility`**. Conclusion: **one real break point** (token acquisition), everything
-else zero drift.
-
-- **Gate coordinates**: 0.3.0-rc.1 sits at `dsh-app-boot/lib/index.js:7965-8024`
-  (`evaluatePluginCompatibility`): `engines.dsh` is used alone when present, otherwise each `@deepseek-ai/dsh*`
-  peer is judged; `satisfies` (`:7989-7990`) still carries `{ includePrerelease: true }`. The old range `… <0.3.0`
-  PASSes for `0.3.0-rc.1` here only by prerelease luck, but `0.3.0` stable and pnpm strict mode both REJECT —
-  adding `>=0.3.0-alpha.0 <0.4.0` removes the fork.
-- **⚠️ The one real break point: the launch token can no longer be obtained (`connection.authenticatedUrl` was
-  deleted)**. 0.3.0's `HostConnectionService` (`dsh-client-connection/lib/index.js:359` onward) has no
-  `authenticatedUrl` method anymore; the token now arrives via `dsh-host-authentication-token` stuffing entries
-  into the `webserver/entry-url` event (`:1251-1257`; `authenticatedUrl` is now a method of that package's
-  internal `BrowserAuth`). The gateway's old path always returned null → home-page navigation never exchanged →
-  remote browsers stuck at 401 forever. This repo is adapted: `resolveDshAuth` first collects entries via
-  `ctx.emit(webServer, 'webserver/entry-url', baseUrl, entries)`, picking the token with the official
-  `tokenLoginUrl` same-origin filter (origin + pathname match, exactly one token); the old
-  `connection.authenticatedUrl` path is kept as a fallback — capability-based branching, not version-based.
-- **Port auto-discovery unchanged**: `dsh-host-webserver` still calls `super(ctx, "webServer")`, and its `port`
-  getter (`:346-348`) still returns `listenedPort`.
-- **Fence and cookie name unchanged**: `requestAudience` under an HTTP listener still takes `host`
-  (`dsh-host-authentication-token/lib/index.js:76-85`), `cookieName(authority)` is still `dsh-auth-` +
-  base64url(sha256) (`:104-105`), and the 303 exchange still exists (`:287-314`, `:332-335` branches); the
-  gateway's "rewrite three headers + derive the cookie name from targetPort" approach still holds.
-- **Client-side shapes unchanged**: the browser-side connection handle is still a literal object (`isLoopback`
-  writable, decided by the page hostname); the `configForms` service still exists (`dsh-client-ui-settings`).
-  `settingsScope` no longer exists; this plugin's dual-name attempt skips automatically, as expected.
-- **Tests**: `node --test` **174 cases, all green, 0 skipped** (new 0.3 new-path cases in
-  `test/token-exchange.test.js`: exchange still succeeds via the event-only token and the token is never sent
-  down; `test/supply-chain.test.js` gains 0.3.0-clause guards + verdict-table rows, strict-mode negative becomes
-  `0.4.0-alpha.0`). **Mutation test**: reverting the range turned the guards red (see commit history).
-  Live acceptance (sign in through the gateway into the page after a desktop restart) needs a desktop-host
-  restart and is a post-delivery verification item; see below.
+- **Launch token still comes from `webserver/entry-url`**: `dsh-web-app` still mounts
+  `dsh-host-authentication-token` unconditionally (its `cordis.patch.yml` inserts it) and still emits
+  `webserver/entry-url`; the 0.3 token path in `resolveDshAuth` applies unchanged. The legacy
+  `connection.authenticatedUrl` fallback was removed — the plugin now trusts only the event.
+- **Desktop extra authentication**: the desktop host additionally registers `DesktopAuthentication`
+  (cookie `dsh-desktop-session`, exchanged for an owner peer); it is independent of the launch-token
+  provider, so the gateway's token exchange is unaffected.
+- **Client bundle**: 0.4's `$host` getter still caches `{ home, isLoopback }` in `dsh-api-gateway`,
+  and the browser connection handle's `isLoopback` is still writable — the existing corrections for
+  `connection.isLoopback` and `remote.hostFacts.isLoopback` remain effective. `settingsScope` no longer
+  exists and `configForms` no longer carries `persistence`/`mirror`; the old persistence-repair fallback
+  was deleted.
+- **Tests**: `node --test` **172 cases, all green, 0 failed** (3 live-host cases skip unless `DSH_DESKTOP_HOST_PORT` is set; legacy 0.1.5/0.1.7-specific suites were
+  removed; every test now drives token acquisition through a `webserver/entry-url` listener fake, and the
+  supply-chain guard models both pnpm's strict check and the host's `includePrerelease` gate).
+- **Live acceptance**: end-to-end verified against an isolated 0.4.0-rc.1 `web` host running this
+  working tree (temporary `DSH_HOME` profile): gateway `/setup` → `/login` → `GET /` returned
+  `303 + Set-Cookie: dsh-auth-*` from the real token provider → `GET /` with both cookies returned
+  `200` HTML containing the injected polyfill, logout bar and loopback patch with our client module in
+  `__DSH_BOOT__` → an `/api` probe moved from `401` to `404` (authentication passed) and
+  `/index.html` returned `200`. The running desktop was **not** restarted and still loads the previous
+  0.1.1 plugin (pre-restart baseline: its gateway serves the login page over HTTPS on port 3082), so loading
+  0.1.2 into the real desktop remains a manual restart check.
 
 ## Development
 

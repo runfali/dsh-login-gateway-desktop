@@ -6,7 +6,7 @@
  * （宿主回 303 + Set-Cookie，门卫原样透传），否则 /api 永远 401，用户看到的界面是死的。
  *
  * 本用例用「桌面形态」的假宿主复刻 dsh 的真实行为：
- *   - authority 是 127.0.0.1:<port>（真实桌面是 19387），Cookie 名按该 authority 反推
+ *   - authority 是 127.0.0.1:<port>（真实桌面宿主用随机端口），Cookie 名按该 authority 反推
  *   - 带正确 token 的首页导航 → 303 + Set-Cookie
  *   - 无 Cookie 的 /api → 401
  *   - 带正确 Cookie 的 /api → 200
@@ -18,7 +18,7 @@
 import test from 'node:test'
 import assert from 'node:assert/strict'
 
-import { startGateway, startUpstream, request, login, cookieOf } from './helpers.js'
+import { startGateway, startUpstream, request, login, cookieOf, launchTokenServices } from './helpers.js'
 import { dshAuthCookieName } from '../src/proxy.js'
 
 const LAUNCH_TOKEN = 'LAUNCH-TOKEN-ABC'
@@ -58,18 +58,9 @@ async function startDesktopShapedHost() {
   return up
 }
 
-/** 模拟宿主 connection 服务：authenticatedUrl 给初始登录 URL（带启动令牌）。 */
-const fakeConnection = {
-  authenticatedUrl(base) {
-    const u = new URL(base)
-    u.searchParams.set('token', LAUNCH_TOKEN)
-    return u.toString()
-  },
-}
-
 test('令牌交换：门卫代跑交换并把 Set-Cookie 透传给浏览器，/api 随后可用', async () => {
   const up = await startDesktopShapedHost()
-  const gw = await startGateway({ targetPort: up.port, listenHost: '127.0.0.1' }, true, { connection: fakeConnection })
+  const gw = await startGateway({ targetPort: up.port, listenHost: '127.0.0.1' }, true, launchTokenServices(LAUNCH_TOKEN))
   try {
     const jar = cookieOf(await login(gw.port))
     const home = await request(gw.port, 'GET', '/', { headers: { cookie: jar } })
@@ -80,6 +71,10 @@ test('令牌交换：门卫代跑交换并把 Set-Cookie 透传给浏览器，/a
     const dshCookie = String(Array.isArray(setCookie) ? setCookie[0] : setCookie).split(';')[0]
     assert.match(dshCookie, /^dsh-auth-/, 'Cookie 名必须是 dsh-auth-* 形态')
     assert.match(dshCookie, /=SIGNED$/, 'Cookie 值应来自宿主')
+    const rawSetCookie = String(Array.isArray(setCookie) ? setCookie[0] : setCookie)
+    assert.match(rawSetCookie, /HttpOnly/)
+    assert.match(rawSetCookie, /SameSite=Strict/)
+    assert.ok(!/Secure/.test(rawSetCookie), '宿主 Cookie 不带 Secure，门卫登出才删得掉')
 
     // 拿到 dsh-auth 后 /api 应被宿主放行
     const api = await request(gw.port, 'GET', '/api', { headers: { cookie: `${jar}; ${dshCookie}` } })
@@ -93,7 +88,7 @@ test('令牌交换：门卫代跑交换并把 Set-Cookie 透传给浏览器，/a
 
 test('令牌绝不下发给浏览器：所有响应体与响应头都不得含启动令牌', async () => {
   const up = await startDesktopShapedHost()
-  const gw = await startGateway({ targetPort: up.port, listenHost: '127.0.0.1' }, true, { connection: fakeConnection })
+  const gw = await startGateway({ targetPort: up.port, listenHost: '127.0.0.1' }, true, launchTokenServices(LAUNCH_TOKEN))
   try {
     const jar = cookieOf(await login(gw.port))
     const home = await request(gw.port, 'GET', '/', { headers: { cookie: jar } })
@@ -110,7 +105,7 @@ test('令牌绝不下发给浏览器：所有响应体与响应头都不得含�
 
 test('浏览器带着失效的 dsh-auth-*：门卫剥掉坏 Cookie 重跑交换（用户不必手动清）', async () => {
   const up = await startDesktopShapedHost()
-  const gw = await startGateway({ targetPort: up.port, listenHost: '127.0.0.1' }, true, { connection: fakeConnection })
+  const gw = await startGateway({ targetPort: up.port, listenHost: '127.0.0.1' }, true, launchTokenServices(LAUNCH_TOKEN))
   try {
     const jar = cookieOf(await login(gw.port))
     // 浏览器带着一个已失效的（名字对但值不对）宿主 Cookie
@@ -126,14 +121,13 @@ test('浏览器带着失效的 dsh-auth-*：门卫剥掉坏 Cookie 重跑交换�
   }
 })
 
-test('没有 connection 服务（旧版宿主/测试桩）：完全跳过交换，不崩', async () => {
+test('宿主未广播 entry-url（无令牌）：完全跳过交换，不崩', async () => {
   const up = await startDesktopShapedHost()
-  const gw = await startGateway({ targetPort: up.port, listenHost: '127.0.0.1' }) // 不注入 connection
+  const gw = await startGateway({ targetPort: up.port, listenHost: '127.0.0.1' }) // 不注入 webServer / entry-url
   try {
     const jar = cookieOf(await login(gw.port))
     const home = await request(gw.port, 'GET', '/', { headers: { cookie: jar } })
-    // 不交换 → 原样透传宿主的 401（这正是桌面交付时「未验证项」的降级行为）
-    assert.equal(home.status, 401, '无 connection 时应原样透传宿主 401，不得崩')
+    assert.equal(home.status, 401, '无令牌时应原样透传宿主 401，不得崩')
     assert.match(home.body, /authentication required/)
   } finally {
     gw.stop()
@@ -141,13 +135,8 @@ test('没有 connection 服务（旧版宿主/测试桩）：完全跳过交换�
   }
 })
 
-/**
- * 0.3.0 新路：宿主删掉了 connection.authenticatedUrl，令牌改走
- * 'webserver/entry-url' 事件收集（官方 dsh-client-remote-connection 的
- * tokenLoginUrl 同款）。假宿主只经事件给 token（connection 无此方法），
- * 门卫必须自己收集 entries 并完成同一条交换链。
- */
-test('0.3.0 新路：经 webserver/entry-url 事件取令牌完成交换（connection 无 authenticatedUrl）', async () => {
+/** dsh 0.4 宿主令牌只经 'webserver/entry-url' 事件收集。 */
+test('0.4：经 webserver/entry-url 事件取令牌完成交换', async () => {
   const up = await startDesktopShapedHost()
   const entryUrlListener = (baseUrl, entries) => {
     const u = new URL(baseUrl)
@@ -157,12 +146,64 @@ test('0.3.0 新路：经 webserver/entry-url 事件取令牌完成交换（conne
   const gw = await startGateway(
     { targetPort: up.port, listenHost: '127.0.0.1' },
     true,
-    { webServer: {}, connection: {}, __listeners: { 'webserver/entry-url': [entryUrlListener] } },
+    { webServer: {}, __listeners: { 'webserver/entry-url': [entryUrlListener] } },
   )
   try {
     const jar = cookieOf(await login(gw.port))
     const home = await request(gw.port, 'GET', '/', { headers: { cookie: jar } })
     assert.equal(home.status, 303, '应经事件取到令牌并完成交换（宿主回 303）')
+    const setCookie = String(home.headers['set-cookie'] ?? '')
+    assert.match(setCookie, /^dsh-auth-/, '应透传宿主的 dsh-auth-* Set-Cookie')
+    assert.equal(setCookie.includes(LAUNCH_TOKEN), false, '启动令牌绝不得下发给浏览器')
+  } finally {
+    gw.stop()
+    await up.close()
+  }
+})
+
+test('0.4：旧 connection.authenticatedUrl 不再被采信（只保留 entry-url 路径）', async () => {
+  const up = await startDesktopShapedHost()
+  // 仅提供旧宿主形态的 connection，不广播 entry-url：0.4 专用实现不得回退旧路
+  const legacy = {
+    connection: {
+      authenticatedUrl(base) {
+        const u = new URL(base)
+        u.searchParams.set('token', LAUNCH_TOKEN)
+        return u.toString()
+      },
+    },
+  }
+  const gw = await startGateway({ targetPort: up.port, listenHost: '127.0.0.1' }, true, legacy)
+  try {
+    const jar = cookieOf(await login(gw.port))
+    const home = await request(gw.port, 'GET', '/', { headers: { cookie: jar } })
+    assert.equal(home.status, 401, '旧 connection 路径不得再触发令牌交换')
+    assert.match(home.body, /authentication required/)
+  } finally {
+    gw.stop()
+    await up.close()
+  }
+})
+
+
+test('0.4：其他 entry-url 监听器抛错时，仍采用已收集到的令牌完成交换', async () => {
+  const up = await startDesktopShapedHost()
+  const entryUrlListener = (baseUrl, entries) => {
+    const u = new URL(baseUrl)
+    u.searchParams.set('token', LAUNCH_TOKEN)
+    entries.push({ label: 'dsh web', url: u.toString(), open: true })
+  }
+  const boom = () => { throw new Error('unrelated listener failed') }
+  const gw = await startGateway(
+    { targetPort: up.port, listenHost: '127.0.0.1' },
+    true,
+    // 顺序与真实场景一致：先执行失败监听器，再执行令牌 provider；两者都执行后 emit 抛 AggregateError
+    { webServer: {}, __listeners: { 'webserver/entry-url': [boom, entryUrlListener] } },
+  )
+  try {
+    const jar = cookieOf(await login(gw.port))
+    const home = await request(gw.port, 'GET', '/', { headers: { cookie: jar } })
+    assert.equal(home.status, 303, 'emit 聚合异常不得丢弃已取得的令牌')
     const setCookie = String(home.headers['set-cookie'] ?? '')
     assert.match(setCookie, /^dsh-auth-/, '应透传宿主的 dsh-auth-* Set-Cookie')
     assert.equal(setCookie.includes(LAUNCH_TOKEN), false, '启动令牌绝不得下发给浏览器')

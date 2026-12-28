@@ -37,7 +37,7 @@ const PROXY_CHAIN_HEADERS = ['x-forwarded-for', 'x-forwarded-host', 'x-forwarded
  * - trustProxy=false 时剥离伪造的 XFF/Forwarded 链头，防污染上游日志与判定
  */
 export function rewriteHeaders(headers, targetHost, targetPort, { trustProxy = false } = {}) {
-  const authority = `${targetHost}:${targetPort}`
+  const authority = formatAuthority(targetHost, targetPort)
   const out = { ...headers }
   // CL+TE 并存属歧义请求（走私经典手法）：先双删，再走 hop-by-hop 清理
   if (out['content-length'] !== undefined && out['transfer-encoding'] !== undefined) {
@@ -54,6 +54,20 @@ export function rewriteHeaders(headers, targetHost, targetPort, { trustProxy = f
   if (out.origin !== undefined) out.origin = `http://${authority}`
   out['sec-fetch-site'] = 'same-origin'
   return out
+}
+
+/**
+ * 构造 Host / Origin / 宿主鉴权 Cookie 名共用的 authority。
+ *
+ * targetHost 可能是 IPv6 字面量（如 `::1`）：URL 与 HTTP 的 authority 语法要求
+ * 加方括号（`[::1]:port`），否则 new URL() 会抛错、Host 头也不合法。
+ * 已带方括号的值原样保留，IPv4 与主机名不受影响。
+ * 只用于报文头 / Cookie 受众推导，http.request 的 host 选项仍传原始 targetHost。
+ */
+export function formatAuthority(targetHost, targetPort) {
+  const host = String(targetHost ?? '')
+  const bracketed = host.includes(':') && !host.startsWith('[') ? `[${host}]` : host
+  return `${bracketed}:${targetPort}`
 }
 
 /**
@@ -388,7 +402,7 @@ function injectTags(html, extraTags = '', locale = 'zh') {
  * @param {{ clientLoopbackTrust?: boolean, settingsDownload?: boolean, trustProxy?: boolean, dshAuth?: {cookieName: string, token: string}|null, locale?: string }} [injectOpts]
  *   HTML 注入与宿主鉴权开关：clientLoopbackTrust 注入客户端 loopback 信任补丁
  *   （恢复设置持久化），默认 true；settingsDownload 无桌面环境时注入设置文件下载兜底，
- *   默认 false；dshAuth 为 null（旧版宿主或未挂载 connection 服务）时完全跳过鉴权适配。
+ *   默认 false；dshAuth 为 null（未取得 entry-url 令牌）时完全跳过鉴权适配。
  */
 export function proxyRequest(req, res, targetHost, targetPort, proxyTimeoutMs = 60_000, streamIdleTimeoutMs = 30 * 60_000, injectOpts = {}) {
   const { clientLoopbackTrust = true, settingsDownload = false, trustProxy = false, dshAuth = null, locale = 'zh' } = injectOpts

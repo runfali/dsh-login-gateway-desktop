@@ -19,7 +19,7 @@ import { chmodSync, existsSync, mkdirSync, readFileSync, unlinkSync, writeFileSy
 import { dirname } from 'node:path'
 
 import { asString, checkNewPassword, checkUsername, fakeVerifyAsync, GlobalAuthThrottle, hashPassword, LoginLimiter, normalizeIp, safeEqualStr, SessionStore, uaBindKey, verifyPasswordAsync } from './auth.js'
-import { dshAuthCookieName, nativeOpenAvailable, proxyRequest, proxyUpgrade } from './proxy.js'
+import { dshAuthCookieName, formatAuthority, nativeOpenAvailable, proxyRequest, proxyUpgrade } from './proxy.js'
 import { defaultSettingsFilePath, settingsFilePayload } from './settings-file.js'
 import { loadUsersSync, quarantineUsersSync, saveUsersSync } from './user-store.js'
 import { loginPageHtml } from './login-page.js'
@@ -183,16 +183,14 @@ function normalizeTlsConfig(raw) {
 }
 
 /**
- * 解析宿主 dsh 的浏览器鉴权参数（0.1.2-alpha.1 起首页与 /api 强制浏览器会话）。
+ * 解析宿主 dsh 的浏览器鉴权参数（dsh 0.4 专用）。
  *
- * 启动令牌的取法随宿主代际变过，按「能力在不在」分叉（不按版本号）：
- * - 0.3.0 起：connection 服务不再有 authenticatedUrl 方法；宿主 dsh-web-app
- *   在启动时以 ctx.emit(webServer, 'webserver/entry-url', baseUrl, entries)
- *   广播入口表，dsh-host-authentication-token 插件在 entries 里塞进带 token
- *   的登录 URL（官方 dsh-client-remote-connection 的 tokenLoginUrl 同款取法）。
- *   门卫向同一事件收集一份 entries，从中摘出与 authority 同源的那条 token。
- * - 旧路（≤0.2.2）：connection.authenticatedUrl(base) 直接返回带 token 的 URL。
- * 旧版宿主（≤0.1.1）两者都没有，返回 null 让反代退回原行为。
+ * 启动令牌的唯一来源是 webserver/entry-url 事件：宿主 dsh-web-app 在启动时以
+ * ctx.emit(webServer, 'webserver/entry-url', baseUrl, entries) 广播入口表，
+ * dsh-host-authentication-token 插件在 entries 里塞进带 token 的登录 URL
+ * （官方 dsh-client-remote-connection 的 tokenLoginUrl 同款取法）。
+ * 门卫向同一事件收集一份 entries，从中摘出与 authority 同源的那条 token。
+ * 事件未广播或没有同源条目时返回 null，让反代退回原行为（不注入令牌）。
  *
  * @param {any} ctx cordis 上下文
  * @param {{ targetHost: string }} cfg
@@ -203,16 +201,22 @@ function resolveDshAuth(ctx, cfg, targetPort) {
   try {
     // authority 必须与门卫改写后的 Host 逐字一致（宿主按 Host 反查 Cookie 名与签名受众）。
     // targetPort 必须与本次请求的反代目标**同源**（见 resolveTarget），否则 cookie 名反推错。
-    const authority = new URL(`http://${cfg.targetHost}:${targetPort}`).host
+    const authority = new URL(`http://${formatAuthority(cfg.targetHost, targetPort)}`).host
     const baseUrl = `http://${authority}`
-    // 新路（0.3.0+）：经 entry-url 事件向宿主收集带 token 的登录 URL。
+    // 经 entry-url 事件向宿主收集带 token 的登录 URL。
     // 同源过滤逐字对齐官方 tokenLoginUrl：origin + pathname 一致、且 token 恰一条。
     let webServer
     try { webServer = typeof ctx?.get === 'function' ? ctx.get('webServer') : null } catch { webServer = null }
     if (webServer && typeof ctx?.emit === 'function') {
+      const entries = []
       try {
-        const entries = []
         ctx.emit(webServer, 'webserver/entry-url', baseUrl, entries)
+      } catch {
+        // Cordis 的 emit 会先同步执行全部监听器，再把收集到的异常统一抛成
+        // AggregateError。别的监听器抛错时，令牌 provider 可能已经写入 entries，
+        // 不能因为这次异常就把已收集到的有效令牌丢掉——继续解析 entries。
+      }
+      try {
         const root = new URL(baseUrl)
         for (const candidate of entries) {
           try {
@@ -223,15 +227,9 @@ function resolveDshAuth(ctx, cfg, targetPort) {
             }
           } catch { /* 单条脏 URL 跳过，继续找下一条 */ }
         }
-      } catch { /* 事件收集失败则回落旧路 */ }
+      } catch { /* 条目表整体异常按无令牌处理 */ }
     }
-    // 旧路（≤0.2.2）：connection.authenticatedUrl 直接拼 token。
-    let conn
-    try { conn = typeof ctx?.get === 'function' ? ctx.get('connection') : null } catch { return null }
-    if (typeof conn?.authenticatedUrl !== 'function') return null
-    const token = new URL(conn.authenticatedUrl(baseUrl)).searchParams.get('token')
-    if (!token) return null
-    return { cookieName: dshAuthCookieName(authority), token }
+    return null
   } catch {
     return null
   }
@@ -344,9 +342,9 @@ export function apply(ctx, config = {}) {
   // 新装一律强制走 /setup 引导创建账号；本地无用户数据 = 未初始化。
   const log = getLog(ctx)
   /**
-   * 惰性解析宿主鉴权参数：resolved 为 null 表示本次还没解析出来（connection 服务
-   * 尚未挂载），必须留待后续请求重试；只有真值才落地缓存。
-   * 早期实现把 null 也当成"已解析"缓存住，导致 connection 挂载晚于首请求时
+   * 惰性解析宿主鉴权参数：resolved 为 null 表示本次还没解析出来（webServer 服务
+   * 或 webserver/entry-url 监听器尚未就绪），必须留待后续请求重试；只有真值才落地缓存。
+   * 早期实现把 null 也当成"已解析"缓存住，导致服务挂载晚于首请求时
    * 令牌交换在本进程内永久失效（实测：首请求时服务未挂载 → 之后所有首页导航都 401）。
    */
   /**

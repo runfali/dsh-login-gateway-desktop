@@ -1,5 +1,5 @@
 /**
- * dsh 0.1.2-alpha.1+ 浏览器鉴权适配测试。
+ * dsh 0.4 浏览器鉴权适配测试。
  *
  * 该版本起，改 Host/Origin/Sec-Fetch-Site 三头只够过信任围栏（403），
  * 首页与全部 /api 请求还必须带宿主签发的 dsh-auth-* 会话 Cookie（否则 401）。
@@ -15,7 +15,7 @@ import assert from 'node:assert/strict'
 import http from 'node:http'
 
 import { dshAuthCookieName, withLaunchToken } from '../src/proxy.js'
-import { startGateway, startUpstream, request, login, cookieOf } from './helpers.js'
+import { startGateway, startUpstream, request, login, cookieOf, launchTokenServices } from './helpers.js'
 
 const LAUNCH_TOKEN = 'mu23Dv2buIBHutvE4b3t-K5pg4uWOhreWOcfhdonpvE'
 const FRESH = 'v1.fresh-from-token-exchange'
@@ -51,13 +51,13 @@ function fakeDshHandler(state) {
 }
 
 /** 起「假 dsh 上游 + 门卫」一对，并完成门卫登录，返回浏览器侧的门卫会话 Cookie。 */
-async function start({ connection = null } = {}) {
+async function start({ token = LAUNCH_TOKEN } = {}) {
   const state = { seen: [] }
   const up = await startUpstream(fakeDshHandler(state))
   const gw = await startGateway(
     { targetHost: '127.0.0.1', targetPort: up.port },
     true,
-    connection ? { connection } : {},
+    token ? launchTokenServices(token) : {},
   )
   return {
     gw,
@@ -92,11 +92,11 @@ test('withLaunchToken 追加 token 且保留既有查询串', () => {
 
 // ---------- 交换链路 ----------
 
-test('宿主无 authenticatedUrl（≤0.1.1）时行为不变：原样透传，不注入 token', async () => {
-  const t = await start({ connection: {} })
+test('宿主未广播 entry-url 时行为不变：原样透传，不注入 token', async () => {
+  const t = await start({ token: null })
   try {
     const home = await request(t.gw.port, 'GET', '/', { headers: { cookie: t.jar } })
-    // dshAuth=null → 门卫完全不插手：路径与 Cookie 原样透传，宿主按老样子判 401
+    // dshAuth=null → 门卫完全不插手：路径与 Cookie 原样透传，宿主按原样判 401
     assert.equal(home.status, 401)
     assert.equal(t.state.seen.length, 1)
     assert.equal(t.state.seen[0].url, '/')
@@ -106,7 +106,7 @@ test('宿主无 authenticatedUrl（≤0.1.1）时行为不变：原样透传，�
 })
 
 test('浏览器无宿主会话 Cookie 时，门卫在首页导航上代跑令牌交换', async () => {
-  const t = await start({ connection: { authenticatedUrl: (b) => `${b}/?token=${LAUNCH_TOKEN}` } })
+  const t = await start()
   try {
     const home = await request(t.gw.port, 'GET', '/', { headers: { cookie: t.jar } })
     assert.equal(home.status, 303)
@@ -120,7 +120,7 @@ test('浏览器无宿主会话 Cookie 时，门卫在首页导航上代跑令牌
 })
 
 test('启动令牌只出现在门卫→宿主这一跳，绝不下发给浏览器', async () => {
-  const t = await start({ connection: { authenticatedUrl: (b) => `${b}/?token=${LAUNCH_TOKEN}` } })
+  const t = await start()
   try {
     const home = await request(t.gw.port, 'GET', '/', { headers: { cookie: t.jar } })
     assert.ok(!home.body.includes(LAUNCH_TOKEN))
@@ -134,7 +134,7 @@ test('启动令牌只出现在门卫→宿主这一跳，绝不下发给浏览�
 })
 
 test('浏览器已持有效会话 Cookie 时不重复交换，首页正常透传', async () => {
-  const t = await start({ connection: { authenticatedUrl: (b) => `${b}/?token=${LAUNCH_TOKEN}` } })
+  const t = await start()
   try {
     const home = await request(t.gw.port, 'GET', '/', {
       headers: { cookie: `${t.jar}; ${t.cname}=${FRESH}` },
@@ -149,7 +149,7 @@ test('浏览器已持有效会话 Cookie 时不重复交换，首页正常透传
 })
 
 test('会话 Cookie 失效时自愈：401 后剥掉坏 Cookie 重跑交换，不再要求用户手动清理', async () => {
-  const t = await start({ connection: { authenticatedUrl: (b) => `${b}/?token=${LAUNCH_TOKEN}` } })
+  const t = await start()
   try {
     const home = await request(t.gw.port, 'GET', '/', {
       headers: { cookie: `${t.jar}; ${t.cname}=v1.stale-garbage` },
@@ -167,8 +167,8 @@ test('会话 Cookie 失效时自愈：401 后剥掉坏 Cookie 重跑交换，不
   }
 })
 
-test('非首页路径一律不掺令牌：/api 与深链原样透传', async () => {
-  const t = await start({ connection: { authenticatedUrl: (b) => `${b}/?token=${LAUNCH_TOKEN}` } })
+test('非首页路径一律不掺令牌：/api、/index.html 与深链原样透传', async () => {
+  const t = await start()
   try {
     const api = await request(t.gw.port, 'POST', '/api/sessions/list', {
       headers: { cookie: `${t.jar}; ${t.cname}=${FRESH}`, 'content-type': 'application/json' },
@@ -180,13 +180,18 @@ test('非首页路径一律不掺令牌：/api 与深链原样透传', async () 
     const deep = await request(t.gw.port, 'GET', '/session/abc', { headers: { cookie: t.jar } })
     assert.equal(deep.status, 401) // 宿主判 401，门卫不改路径也不重试
     assert.equal(t.state.seen.at(-1).url, '/session/abc')
+
+    const indexHtml = await request(t.gw.port, 'GET', '/index.html', { headers: { cookie: t.jar } })
+    assert.equal(indexHtml.status, 401)
+    assert.equal(t.state.seen.at(-1).url, '/index.html')
+    assert.ok(!t.state.seen.at(-1).url.includes('token='))
   } finally {
     await stopAll(t)
   }
 })
 
 test('未通过门卫登录的浏览器拿不到令牌交换（闸门仍在最前）', async () => {
-  const t = await start({ connection: { authenticatedUrl: (b) => `${b}/?token=${LAUNCH_TOKEN}` } })
+  const t = await start()
   try {
     const anon = await request(t.gw.port, 'GET', '/')
     assert.equal(anon.status, 200)
@@ -198,7 +203,7 @@ test('未通过门卫登录的浏览器拿不到令牌交换（闸门仍在最�
 })
 
 test('登出门卫时一并吊销宿主会话 Cookie（共享浏览器不继承上一人的 dsh 会话）', async () => {
-  const t = await start({ connection: { authenticatedUrl: (b) => `${b}/?token=${LAUNCH_TOKEN}` } })
+  const t = await start()
   try {
     const out = await request(t.gw.port, 'POST', '/logout', { headers: { cookie: `${t.jar}; ${t.cname}=${FRESH}` } })
     assert.equal(out.status, 302)
@@ -215,7 +220,7 @@ test('登出门卫时一并吊销宿主会话 Cookie（共享浏览器不继承�
 })
 
 test('带请求体的首页请求不参与交换（无法重放正文，保持原样）', async () => {
-  const t = await start({ connection: { authenticatedUrl: (b) => `${b}/?token=${LAUNCH_TOKEN}` } })
+  const t = await start()
   try {
     const post = await request(t.gw.port, 'POST', '/', {
       headers: { cookie: t.jar, 'content-type': 'application/json', 'content-length': '2' },
